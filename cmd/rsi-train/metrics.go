@@ -410,6 +410,18 @@ var (
 		Name: "rsi_curriculum_chain_search_radius",
 		Help: "curriculum.Pool.ChainSearchRadius's current value, including any automatic Phase 2 (docs/plans/26) growth above curriculum.json's own static value.",
 	})
+
+	// metricArchiveCellBestReturn is docs/plans/26 Phase 4's own
+	// observability requirement for the MAP-Elites archive
+	// (pkg/archive, cmd/rsi-train/archive_cells.go): the best eval
+	// reward recorded for each behavior-descriptor cell, so a human can
+	// see which cells have ever been filled and how they compare -
+	// archiveCellID's own doc comment explains what a cell ID like
+	// "gather=1,other=0" means.
+	metricArchiveCellBestReturn = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "rsi_archive_cell_best_return",
+		Help: "The best eval reward recorded so far for a MAP-Elites archive cell (docs/plans/26 Phase 4), by cell ID.",
+	}, []string{"cell"})
 )
 
 // setCurriculumTaskWeightMetrics publishes weights (whatever

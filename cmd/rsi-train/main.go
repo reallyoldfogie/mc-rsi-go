@@ -808,6 +808,11 @@ func run(args []string) error {
 			}
 			return fmt.Errorf("round %d: %w", round, err)
 		}
+		// docs/plans/26 Phase 4 (MAP-Elites archive): a strictly additive
+		// observation, independent of curriculumPool - see
+		// archiveStudentIfBetter's own doc comment for why a wrong
+		// promotion here is low-stakes.
+		archiveStudentIfBetter(f.checkpointDir, result.StudentParams, snapshotTaskOutcomeCounts(), environmentID, rec.Generation, result.StudentReward, lineage.PlainCodec)
 		elapsed := time.Since(start).Round(time.Second)
 		metricRoundDurationSeconds.Observe(elapsed.Seconds())
 		roundDurationTotal += elapsed.Seconds()
@@ -1753,6 +1758,10 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			}
 			return fmt.Errorf("round %d: %w", round, err)
 		}
+		// docs/plans/26 Phase 4 (MAP-Elites archive): see run()'s own
+		// identical call for why this is safe regardless of
+		// curriculumPool and low-stakes if the promotion is wrong.
+		archiveStudentIfBetter(f.checkpointDir, result.StudentParams, snapshotTaskOutcomeCounts(), environmentID, rec.Generation, result.StudentReward, lineage.RecurrentCodec)
 		elapsed := time.Since(start).Round(time.Second)
 		metricRoundDurationSeconds.Observe(elapsed.Seconds())
 		roundDurationTotal += elapsed.Seconds()

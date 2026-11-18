@@ -2113,6 +2113,64 @@
           "placement": "bottom"
         }
       }
+    },
+    {
+      "type": "row",
+      "title": "MAP-Elites archive (docs/plans/26 Phase 4)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 268
+      },
+      "id": 126,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "Archive cell best return (behavior-descriptor grid)",
+      "description": "rsi_archive_cell_best_return{cell} \u2014 the best eval reward recorded so far for each MAP-Elites archive cell (pkg/archive, cmd/rsi-train/archive_cells.go). A cell ID like \"gather=1,other=0\" means: gather-family (mine/mine_buried/mine_far/chain_mine/chain_gather) success rate bucket 1 of 2 (the high half), other-task success rate bucket 0 of 2 (the low half). Updated once per round, independent of curriculumPool and of whether the round's own leapfrog z-gate was won or lost - this archive is a strictly additive observation layer for now; nothing in the main teacher/student lineage reads it yet (see archiveStudentIfBetter's own doc comment for why, and for this run's curriculum, only cells on the \"other\" axis's saturated side are expected to ever fill, since every other active task kind besides gather is already near-100% success). Added 2026-11-18.",
+      "id": 127,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 269
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_archive_cell_best_return",
+          "legendFormat": "{{cell}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "purple"
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     }
   ],
   "templating": {
