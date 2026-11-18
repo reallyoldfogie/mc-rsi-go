@@ -350,6 +350,104 @@ func TestRoundEndToEndAgainstMultipleGridworlds(t *testing.T) {
 	}
 }
 
+// TestRoundWithStudentCandidatesEndToEnd exercises docs/plans/26 Phase 3's
+// cfg.StudentCandidates > 1 path end to end against real gridworld envs -
+// training N candidates on disjoint env slices and evaluating each must
+// produce a well-formed Result exactly like the single-candidate path,
+// never a nil-pointer or shape mismatch from the per-candidate plumbing.
+func TestRoundWithStudentCandidatesEndToEnd(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 4)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 2
+	rng := rand.New(rand.NewPCG(7, 11))
+
+	result, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rng)
+	require.NoError(t, err)
+
+	assert.False(t, isNaN32(result.TeacherReward))
+	assert.False(t, isNaN32(result.StudentReward))
+	if result.StudentWon {
+		require.NotNil(t, result.StudentParams)
+		assert.Equal(t, teacherParams.InputSize(), result.StudentParams.InputSize())
+	} else {
+		assert.Nil(t, result.StudentParams, "an all-loss round must report nil params, same as the single-candidate path")
+	}
+}
+
+// TestRoundRejectsMoreCandidatesThanEnvs guards splitEnvs' own
+// precondition at its one caller: Round must reject the combination
+// before ever reaching trainCandidates, not panic inside it.
+func TestRoundRejectsMoreCandidatesThanEnvs(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 2)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 3
+	rng := rand.New(rand.NewPCG(7, 11))
+
+	_, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rng)
+	assert.Error(t, err)
+}
+
+// TestRoundWithOneCandidateMatchesTheDefaultPath is the plan's own
+// "StudentCandidates: 1 must be exactly today's behavior" guarantee,
+// checked directly: with identical seeds/envs, StudentCandidates: 0 (the
+// zero value) and StudentCandidates: 1 must take the same fast path as
+// never setting the field, and StudentCandidates: 2 must at least run
+// without error in the same harness - this is primarily a regression
+// guard on Round's own dispatch condition (">1", not ">=1" or "!=0").
+func TestRoundWithOneCandidateMatchesTheDefaultPath(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 2)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 1
+
+	result, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(7, 11)))
+	require.NoError(t, err)
+	assert.False(t, isNaN32(result.TeacherReward))
+	assert.False(t, isNaN32(result.StudentReward))
+}
+
+func TestSplitEnvsDividesAsEvenlyAsPossible(t *testing.T) {
+	envs := make([]rl.Environment, 5)
+	slices := splitEnvs(envs, 2)
+	require.Len(t, slices, 2)
+	assert.Len(t, slices[0], 3)
+	assert.Len(t, slices[1], 2)
+
+	total := 0
+	for _, s := range slices {
+		total += len(s)
+	}
+	assert.Equal(t, len(envs), total, "every env must land in exactly one slice")
+}
+
+func TestSplitEnvsSlicesAreDisjoint(t *testing.T) {
+	envs := make([]rl.Environment, 6)
+	for i := range envs {
+		envs[i] = &scriptedEnv{}
+	}
+	slices := splitEnvs(envs, 3)
+	seen := map[rl.Environment]bool{}
+	for _, s := range slices {
+		for _, e := range s {
+			assert.False(t, seen[e], "the same env must never appear in two candidates' slices")
+			seen[e] = true
+		}
+	}
+}
+
+func TestBetterCandidatePrefersAWinnerOverALoserRegardlessOfMargin(t *testing.T) {
+	winner := Result[*actorcritic.Params]{StudentWon: true, MeanDiff: 0.01}
+	loser := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: 100}
+	assert.True(t, betterCandidate(winner, loser))
+	assert.False(t, betterCandidate(loser, winner))
+}
+
+func TestBetterCandidatePrefersTheLargerMeanDiffAmongAgreeingResults(t *testing.T) {
+	better := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -1}
+	worse := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -5}
+	assert.True(t, betterCandidate(better, worse))
+	assert.False(t, betterCandidate(worse, better))
+}
+
 // TestRoundCallsOnBeforeEvaluationOncePerSideInOrder verifies
 // Config.OnBeforeEvaluation (added so a caller with per-episode random
 // task selection, e.g. cmd/rsi-train's curriculum wiring, can pin

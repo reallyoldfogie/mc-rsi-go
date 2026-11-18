@@ -96,6 +96,7 @@ type flags struct {
 	normalizeObservation                  bool
 	winZScore                             float64
 	minWinMargin                          float64
+	studentCandidates                     int
 	clearAreaRadius                       int
 	cloneAreaFrom                         string
 	cloneAreaFromParsed                   [3]float64
@@ -152,6 +153,7 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.maxRounds, "max-rounds", 0, "stop after this many leapfrog rounds; 0 means run until interrupted")
 	fs.Float64Var(&f.winZScore, "win-z-score", 1.645, "a Student is promoted only if its mean evaluation advantage over the Teacher exceeds this many standard errors of the paired per-episode difference (1.645 = one-sided 95%). Guards against promoting a coin flip once tasks are saturated (11 of 20 rounds were 'won' with return flat); 0 restores the plain strictly-greater rule")
 	fs.Float64Var(&f.minWinMargin, "min-win-margin", 0, "additionally require the Student's mean evaluation reward to beat the Teacher's by at least this much; 0 disables")
+	fs.IntVar(&f.studentCandidates, "student-candidates", 1, "docs/plans/26 Phase 3: train this many Student candidates per round, each against its own slice of -parallel-envs, promoting whichever one both clears -win-z-score and has the largest mean advantage among those that do. 1 (the default) is exactly today's single-candidate behavior - no splitting, extra goroutines, or extra evaluation passes. Raising this trades parallel-envs-per-candidate for a wider search per round; must not exceed -parallel-envs. Candidates currently vary only by which envs/rollout they see, not by hyperparameters (leapfrog.Config.CandidateEntropyCoef exists for that but has no flag yet).")
 	fs.IntVar(&f.maxStepTimeouts, "max-step-timeouts", 5, "end an episode once this many dispatched steps in a row hit the step timeout without their action resolving - bounds a wedged bot that would otherwise run its whole step budget while every other environment waits on it at the epoch barrier (found live: ~17 minutes); 0 disables. Ignored for an environment whose -mc-agent-config already sets its own")
 	fs.IntVar(&f.stuckTimeout, "stuck-timeout", 0, "end an episode once this many consecutive steps have produced a bit-for-bit identical observation vector (rlenv.Config.StuckTimeout) - a second, generic safety net alongside -max-step-timeouts: that one only catches a dispatched action's own Completion resolving late or with an error, so a bot that keeps dispatching successfully-resolving actions which still never change anything it observes (position, health/food, mine/craft state) can slip past it indefinitely. 0 (the default) disables the check, matching rlenv.Config's own zero-value default - this flag exists because, like -max-step-timeouts before it, this safety net was never actually wired up to any CLI flag here despite being implemented in rlenv. Ignored for an environment whose -mc-agent-config already sets its own")
 	fs.BoolVar(&f.normalizeObservation, "normalize-observation", false, "scale every observation feature to about [-1, 1] (rlenv.Config.NormalizeObservation). Raw blocks and degrees saturate the policy's first layer and, with a learning rate that isn't tiny, kill its ReLU units for good (found live). Changes what the policy sees, so it is part of the checkpoint's environment ID: a checkpoint trained one way is rejected by the other. Ignored for an environment whose -mc-agent-config already sets it")
@@ -287,6 +289,12 @@ func parseFlags(args []string) (flags, error) {
 	}
 	if f.parallelEnvs <= 0 {
 		return flags{}, fmt.Errorf("rsi-train: -parallel-envs must be positive, got %d", f.parallelEnvs)
+	}
+	if f.studentCandidates <= 0 {
+		return flags{}, fmt.Errorf("rsi-train: -student-candidates must be positive, got %d", f.studentCandidates)
+	}
+	if f.studentCandidates > f.parallelEnvs {
+		return flags{}, fmt.Errorf("rsi-train: -student-candidates (%d) must not exceed -parallel-envs (%d) - each candidate needs at least one env to train against", f.studentCandidates, f.parallelEnvs)
 	}
 	if f.sharedServer && f.sharedServerSeparationChunks <= 0 {
 		return flags{}, fmt.Errorf("rsi-train: -shared-server-separation-chunks must be positive, got %d", f.sharedServerSeparationChunks)
@@ -530,6 +538,7 @@ func run(args []string) error {
 		EvalEpisodeLen:       f.evalEpisodeLen,
 		WinZScore:            float32(f.winZScore),
 		MinWinMargin:         float32(f.minWinMargin),
+		StudentCandidates:    f.studentCandidates,
 		EvalGreedy:           f.evalGreedy,
 		ResumeOptimizerState: nil,
 		OnOptimizerRestoreFailed: func(err error) {
@@ -1531,6 +1540,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		EvalEpisodeLen:          f.evalEpisodeLen,
 		WinZScore:               float32(f.winZScore),
 		MinWinMargin:            float32(f.minWinMargin),
+		StudentCandidates:       f.studentCandidates,
 		EvalGreedy:              f.evalGreedy,
 		ResumeStudent:           resumeParams,
 		ResumeStudentStartEpoch: startEpoch,

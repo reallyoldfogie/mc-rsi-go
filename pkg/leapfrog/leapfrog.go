@@ -205,6 +205,34 @@ type Config[P RecurrentOrNot] struct {
 	// evaluation reward to beat the Teacher's by at least this much.
 	MinWinMargin float32
 
+	// StudentCandidates is how many Student candidates Round trains per
+	// round (docs/plans/26 Phase 3 - Population-Based-Training-flavored
+	// parallel search), each against its own slice of envs, promoting
+	// whichever one both clears WinZScore against the Teacher and has
+	// the largest mean advantage among those that do - see
+	// betterCandidate. 0 or 1 (the default) is exactly today's single-
+	// candidate behavior: Round takes a literal fast path at that value,
+	// calling trainStudent directly with no splitting, extra goroutines,
+	// or extra evaluation passes at all, so every existing caller's
+	// resource and timing characteristics are completely unaffected by
+	// this field merely existing. Round rejects StudentCandidates > 1
+	// with len(envs) < StudentCandidates (a candidate with zero envs
+	// could never train).
+	StudentCandidates int
+
+	// CandidateEntropyCoef, if non-empty and StudentCandidates > 1,
+	// overrides Trainer.EntropyCoef per candidate index (wrapping if
+	// there are more candidates than entries) - e.g. [0, 0.01, 0.02,
+	// 0.05] for StudentCandidates: 4 varies only that one axis per
+	// candidate, rather than several at once, so a given round's winning
+	// margin stays attributable to one changed hyperparameter instead of
+	// an unexplained combination. nil/empty (the default) trains every
+	// candidate with Trainer's own EntropyCoef unchanged, varying only
+	// which env slice and PPO rollout each one sees - still a real
+	// search (different envs draw different tasks/outcomes), just not
+	// one varying this specific knob.
+	CandidateEntropyCoef []float32
+
 	// EvalGreedy makes evaluation act on each step's highest-probability
 	// action instead of sampling from the policy. Off by default: the
 	// policy that was trained is a stochastic one, and a greedy read of it
@@ -381,6 +409,9 @@ func (cfg Config[P]) Validate() error {
 	if cfg.MinWinMargin < 0 {
 		return fmt.Errorf("leapfrog: min win margin must not be negative, got %v", cfg.MinWinMargin)
 	}
+	if cfg.StudentCandidates < 0 {
+		return fmt.Errorf("leapfrog: student candidates must not be negative, got %d", cfg.StudentCandidates)
+	}
 	return nil
 }
 
@@ -442,6 +473,12 @@ func Round[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacher
 	if err := cfg.Validate(); err != nil {
 		return Result[P]{}, err
 	}
+	if cfg.StudentCandidates > 1 {
+		if len(envs) < cfg.StudentCandidates {
+			return Result[P]{}, fmt.Errorf("leapfrog: %d student candidates need at least that many envs, got %d", cfg.StudentCandidates, len(envs))
+		}
+		return roundWithCandidates(ctx, envs, teacherParams, cfg, seams, rng)
+	}
 
 	studentParams, err := trainStudent(ctx, envs, teacherParams, cfg, seams)
 	if err != nil {
@@ -465,6 +502,127 @@ func Round[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacher
 	}
 
 	return summarizeRound(teacherScores, studentScores, studentParams, cfg), nil
+}
+
+// roundWithCandidates is Round's cfg.StudentCandidates > 1 path
+// (docs/plans/26 Phase 3): train every candidate concurrently (each
+// against its own disjoint slice of envs - training can't share an env
+// between candidates, since each is a live, stateful bot session), then
+// evaluate the Teacher once against the full env set and each candidate
+// in turn against that same full env set (sequentially, one candidate
+// at a time - training is done by this point, so there's no env
+// contention evaluating candidates one after another, and
+// cfg.OnBeforeEvaluation's per-side task pinning still compares every
+// candidate against the identical task sequence the Teacher saw, the
+// same guarantee Round's own single-candidate path gives). Returns
+// whichever candidate's Result betterCandidate ranks highest.
+func roundWithCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacherParams P, cfg Config[P], seams Seams[P], rng *rand.Rand) (Result[P], error) {
+	candidates, err := trainCandidates(ctx, envs, teacherParams, cfg, seams)
+	if err != nil {
+		return Result[P]{}, fmt.Errorf("leapfrog: training %d student candidates: %w", cfg.StudentCandidates, err)
+	}
+
+	if cfg.OnBeforeEvaluation != nil {
+		cfg.OnBeforeEvaluation(EvalTeacher)
+	}
+	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	if err != nil {
+		return Result[P]{}, fmt.Errorf("leapfrog: evaluating teacher: %w", err)
+	}
+
+	var best Result[P]
+	haveBest := false
+	for i, candidate := range candidates {
+		if cfg.OnBeforeEvaluation != nil {
+			cfg.OnBeforeEvaluation(EvalStudent)
+		}
+		candidateScores, err := evaluateAll(ctx, envs, candidate, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+		if err != nil {
+			return Result[P]{}, fmt.Errorf("leapfrog: evaluating student candidate %d: %w", i, err)
+		}
+		result := summarizeRound(teacherScores, candidateScores, candidate, cfg)
+		if !haveBest || betterCandidate(result, best) {
+			best, haveBest = result, true
+		}
+	}
+	return best, nil
+}
+
+// betterCandidate reports whether a should replace b as
+// roundWithCandidates' running best candidate: a winning candidate
+// always beats a losing one regardless of margin (matching Round's own
+// single-candidate semantics, where clearing the z-gate is the only
+// thing that matters for promotion), and among candidates that agree on
+// StudentWon, the larger mean advantage wins. That second rule only
+// ever decides which Result gets returned when none clear the gate -
+// summarizeRound already leaves StudentParams nil on a loss, same as
+// Round's own single-candidate path, so an all-loss round reports that
+// same "no promotion, no params" shape either way, just now attributing
+// TeacherReward/StudentReward/MeanDiff to whichever candidate came
+// closest.
+func betterCandidate[P RecurrentOrNot](a, b Result[P]) bool {
+	if a.StudentWon != b.StudentWon {
+		return a.StudentWon
+	}
+	return a.MeanDiff > b.MeanDiff
+}
+
+// trainCandidates trains cfg.StudentCandidates students concurrently,
+// each against its own disjoint slice of envs (see splitEnvs) and,
+// if cfg.CandidateEntropyCoef is set, its own EntropyCoef override. Only
+// ever called from roundWithCandidates (cfg.StudentCandidates > 1), so
+// its own concurrency/splitting is never exercised at the default.
+func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacherParams P, cfg Config[P], seams Seams[P]) ([]P, error) {
+	slices := splitEnvs(envs, cfg.StudentCandidates)
+	candidates := make([]P, len(slices))
+	errs := make([]error, len(slices))
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, envSlice := range slices {
+		wg.Add(1)
+		go func(i int, envSlice []rl.Environment) {
+			defer wg.Done()
+			candidateCfg := cfg
+			if len(cfg.CandidateEntropyCoef) > 0 {
+				candidateCfg.Trainer.EntropyCoef = cfg.CandidateEntropyCoef[i%len(cfg.CandidateEntropyCoef)]
+			}
+			candidates[i], errs[i] = trainStudent(ctx, envSlice, teacherParams, candidateCfg, seams)
+			if errs[i] != nil {
+				cancel()
+			}
+		}(i, envSlice)
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return candidates, nil
+}
+
+// splitEnvs divides envs into n roughly-equal, disjoint, non-empty
+// slices, in order (the first len(envs)%n slices absorb one extra
+// element each) - callers must ensure len(envs) >= n first (Round
+// itself rejects that combination before trainCandidates is ever
+// reached), since a candidate with zero envs could never train.
+func splitEnvs(envs []rl.Environment, n int) [][]rl.Environment {
+	slices := make([][]rl.Environment, n)
+	base := len(envs) / n
+	remainder := len(envs) % n
+	start := 0
+	for i := 0; i < n; i++ {
+		size := base
+		if i < remainder {
+			size++
+		}
+		slices[i] = envs[start : start+size]
+		start += size
+	}
+	return slices
 }
 
 // trainStudent clones teacherParams and trains the clone for

@@ -57,6 +57,9 @@ func TestParseFlagsRejectsMissingOrInvalidInput(t *testing.T) {
 		{"clone-area-radius over the clone limit even one Z row at a time", validArgs("-clone-area-from", "0,-61,5000", "-clone-area-radius", "5000")},
 		{"zero parallel-envs", validArgs("-parallel-envs", "0")},
 		{"negative parallel-envs", validArgs("-parallel-envs", "-1")},
+		{"zero student-candidates", validArgs("-student-candidates", "0")},
+		{"negative student-candidates", validArgs("-student-candidates", "-1")},
+		{"student-candidates exceeding parallel-envs", validArgs("-parallel-envs", "2", "-student-candidates", "3")},
 		{"zero shared-server-separation-chunks with -shared-server", validArgs("-shared-server", "-shared-server-separation-chunks", "0")},
 		{"negative shared-server-separation-chunks with -shared-server", validArgs("-shared-server", "-shared-server-separation-chunks", "-1")},
 		{"zero hidden-layers", validArgs("-hidden-layers", "0")},
@@ -127,6 +130,7 @@ func TestParseFlagsAcceptsValidInputAndDefaults(t *testing.T) {
 	assert.Equal(t, 0, f.maxRounds)
 	assert.False(t, f.autoResetOrigin, "-auto-reset-origin must default to false: opt-in, existing configs unaffected")
 	assert.Equal(t, 1, f.parallelEnvs, "-parallel-envs must default to 1: existing single-environment behavior unaffected")
+	assert.Equal(t, 1, f.studentCandidates, "-student-candidates must default to 1: today's single-candidate behavior unaffected (docs/plans/26 Phase 3)")
 	assert.False(t, f.sharedServer, "-shared-server must default to false: existing per-server behavior unaffected")
 	assert.Equal(t, 16, f.sharedServerSeparationChunks)
 	assert.Equal(t, 5, f.maxStepTimeouts, "-max-step-timeouts is a harmless safety net, so it defaults on")
