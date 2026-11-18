@@ -583,6 +583,7 @@ func run(args []string) error {
 				Epochs:               epochsCount,
 				TaskEpisodes:         snapshotTaskEpisodeCounts(),
 				ChainTruncationStage: snapshotChainTruncationStageCounts(),
+				TaskOutcomes:         snapshotTaskOutcomeCounts(),
 			}); err != nil {
 				log.Printf("  epoch %d: persisting lifetime-metrics state for dashboard restart-survival: %v", stats.Epoch, err)
 			}
@@ -696,6 +697,7 @@ func run(args []string) error {
 		metricEpochsTotal.Add(float64(epochsCount))
 		seedTaskEpisodeCounts(state.TaskEpisodes)
 		seedChainTruncationStageCounts(state.ChainTruncationStage)
+		seedTaskOutcomeCounts(state.TaskOutcomes)
 	}
 
 	rngSource = rand.NewPCG(uint64(time.Now().UnixNano()), 0)
@@ -706,11 +708,30 @@ func run(args []string) error {
 	}
 	rng := rand.New(rngSource)
 
+	// docs/plans/26 Phase 1 (Prioritized Level Replay): baseTaskWeights is
+	// the operator's own curriculum.json floor, captured once so every
+	// round's adjustment is computed from it directly rather than
+	// compounding round over round (see plrChainWeights' own doc
+	// comment). lastOutcomeSnapshot/lastOutcomeDelta track just enough
+	// state to isolate each round's own outcome mix from the lifetime
+	// totals taskOutcomeCounts actually accumulates.
+	var baseTaskWeights map[string]float64
+	var lastOutcomeSnapshot, lastOutcomeDelta map[string]map[string]int
+	if curriculumPool != nil {
+		baseTaskWeights = copyTaskWeights(curriculumPool.TaskWeights)
+		lastOutcomeSnapshot = snapshotTaskOutcomeCounts()
+	}
+
 	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
 	for round := startRound; f.maxRounds == 0 || round <= f.maxRounds; round++ {
 		if err := ctx.Err(); err != nil {
 			log.Printf("stopping before round %d: %v", round, err)
 			break
+		}
+
+		if curriculumPool != nil {
+			curriculumPool.TaskWeights = plrChainWeights(baseTaskWeights, lastOutcomeDelta)
+			setCurriculumTaskWeightMetrics(curriculumPool.TaskWeights)
 		}
 
 		if n, ok := envCountReq.take(); ok {
@@ -763,6 +784,11 @@ func run(args []string) error {
 		cfg.ResumeStudent = nil
 		cfg.ResumeStudentStartEpoch = 0
 		cfg.ResumeOptimizerState = nil
+		if curriculumPool != nil {
+			newSnapshot := snapshotTaskOutcomeCounts()
+			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
+			lastOutcomeSnapshot = newSnapshot
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				log.Printf("round %d interrupted: %v", round, err)
@@ -784,6 +810,7 @@ func run(args []string) error {
 			Epochs:               epochsCount,
 			TaskEpisodes:         snapshotTaskEpisodeCounts(),
 			ChainTruncationStage: snapshotChainTruncationStageCounts(),
+			TaskOutcomes:         snapshotTaskOutcomeCounts(),
 		}); err != nil {
 			log.Printf("round %d: persisting lifetime-metrics state for dashboard restart-survival: %v", round, err)
 		}
@@ -1551,6 +1578,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				Epochs:               epochsCount,
 				TaskEpisodes:         snapshotTaskEpisodeCounts(),
 				ChainTruncationStage: snapshotChainTruncationStageCounts(),
+				TaskOutcomes:         snapshotTaskOutcomeCounts(),
 			}); err != nil {
 				log.Printf("  epoch %d: persisting recurrent lifetime-metrics state: %v", stats.Epoch, err)
 			}
@@ -1604,6 +1632,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		metricEpochsTotal.Add(float64(epochsCount))
 		seedTaskEpisodeCounts(state.TaskEpisodes)
 		seedChainTruncationStageCounts(state.ChainTruncationStage)
+		seedTaskOutcomeCounts(state.TaskOutcomes)
 	}
 	cfg.OnOptimizerState = func(stats ppo.EpochStats, params *actorcritic.RecurrentParams, optimizer actorcritic.AdamState) {
 		optimizerCopy := optimizer
@@ -1640,11 +1669,26 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		})
 	}
 
+	// docs/plans/26 Phase 1 (Prioritized Level Replay): see run()'s own
+	// identical setup for baseTaskWeights/lastOutcomeSnapshot/
+	// lastOutcomeDelta's purpose.
+	var baseTaskWeights map[string]float64
+	var lastOutcomeSnapshot, lastOutcomeDelta map[string]map[string]int
+	if curriculumPool != nil {
+		baseTaskWeights = copyTaskWeights(curriculumPool.TaskWeights)
+		lastOutcomeSnapshot = snapshotTaskOutcomeCounts()
+	}
+
 	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
 	for round := startRound; f.maxRounds == 0 || round <= f.maxRounds; round++ {
 		if err := ctx.Err(); err != nil {
 			log.Printf("stopping before round %d: %v", round, err)
 			break
+		}
+
+		if curriculumPool != nil {
+			curriculumPool.TaskWeights = plrChainWeights(baseTaskWeights, lastOutcomeDelta)
+			setCurriculumTaskWeightMetrics(curriculumPool.TaskWeights)
 		}
 
 		if n, ok := envCountReq.take(); ok {
@@ -1673,6 +1717,11 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		cfg.ResumeStudent = nil
 		cfg.ResumeOptimizerState = nil
 		cfg.ResumeStudentStartEpoch = 0
+		if curriculumPool != nil {
+			newSnapshot := snapshotTaskOutcomeCounts()
+			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
+			lastOutcomeSnapshot = newSnapshot
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				log.Printf("round %d interrupted: %v", round, err)
@@ -1694,6 +1743,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			Epochs:               epochsCount,
 			TaskEpisodes:         snapshotTaskEpisodeCounts(),
 			ChainTruncationStage: snapshotChainTruncationStageCounts(),
+			TaskOutcomes:         snapshotTaskOutcomeCounts(),
 		}); err != nil {
 			log.Printf("recurrent round %d: persisting lifetime-metrics state: %v", round, err)
 		}

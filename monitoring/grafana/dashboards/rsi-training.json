@@ -1985,7 +1985,7 @@
     {
       "type": "bargauge",
       "title": "Chain truncation stage (how far a truncated chain episode got)",
-      "description": "sum by (task, stage) (increase(rsi_chain_truncation_stage_total[$__range])) \u2014 for a chain episode (chain_mine etc.) that truncated (ran out of steps before Step ever returned Done=true), the furthest chainState milestone it had reached: none -> got_log -> got_planks -> got_table -> table_placed -> goal_crafted. Added 2026-11-16 alongside the metric itself (mc-agent rlenv.Environment.ChainProgress, cmd/rsi-train/metrics.go's chainProgressReporter) to tell apart a step-budget problem (stage clusters late, e.g. goal_crafted, meaning only the post-craft ore search ran out of time) from a behavior regression (stage clusters early). Currently only chain_mine has nonzero curriculum weight, so chain_mine is the only task expected to show data. Uses increase() over the dashboard's own time range rather than the raw counter because this metric is NOT in lifetimemetrics.go's restart-surviving allowlist (unlike rsi_task_episodes_total) \u2014 it resets to zero on every trainer restart, so there is no true all-time total to read directly yet.",
+      "description": "sum by (task, stage) (increase(rsi_chain_truncation_stage_total[$__range])) \u2014 for a chain episode (chain_mine etc.) that truncated (ran out of steps before Step ever returned Done=true), the furthest chainState milestone it had reached: none -> got_log -> got_planks -> got_table -> table_placed -> goal_crafted. Added 2026-11-16 alongside the metric itself (mc-agent rlenv.Environment.ChainProgress, cmd/rsi-train/metrics.go's chainProgressReporter) to tell apart a step-budget problem (stage clusters late, e.g. goal_crafted, meaning only the post-craft ore search ran out of time) from a behavior regression (stage clusters early). Currently only chain_mine has nonzero curriculum weight, so chain_mine is the only task expected to show data. Uses increase() over the dashboard's own time range rather than the raw counter because this panel predates rsi_chain_truncation_stage_total's restart-survival (lifetimeMetricsState.ChainTruncationStage, added 2026-11-16 the same day) \u2014 increase() still reads correctly either way, so this was left as-is rather than switched to a raw sum.",
       "id": 122,
       "gridPos": {
         "h": 9,
@@ -2024,6 +2024,56 @@
           "calcs": [
             "lastNotNull"
           ]
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Curriculum reweighting (docs/plans/26 Phase 1: Prioritized Level Replay)",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 249
+      },
+      "id": 123,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Effective curriculum task weight (curriculum.json base, scaled by PLR)",
+      "description": "rsi_curriculum_task_weight{task} \u2014 the task-selection weight Select is actually drawing from right now, including any Prioritized Level Replay adjustment (plrChainWeights, cmd/rsi-train/plr.go) on top of curriculum.json's own static value. Set once per round. A chain_* task's line rising above its configured curriculum.json value means PLR judged last round's truncation rate (rsi_episodes_total) high enough to oversample it this round, up to a 2x cap; every other task kind's line stays exactly flat at its curriculum.json value, since Phase 1 only ever adjusts chain_* tasks so far. Added 2026-11-18.",
+      "id": 124,
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 250
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_curriculum_task_weight",
+          "legendFormat": "{{task}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter"
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right"
         }
       }
     }

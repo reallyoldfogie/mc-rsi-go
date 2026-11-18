@@ -20,7 +20,12 @@ import (
 // the same story and doesn't even need a field here; see Epochs below for
 // why it still has one. ChainTruncationStage (rsi_chain_truncation_stage_total,
 // added 2026-11-16) is the same shape as TaskEpisodes, just two labels deep
-// instead of one - task, then stage.
+// instead of one - task, then stage. TaskOutcomes (rsi_episodes_total,
+// added 2026-11-18 for docs/plans/26 Phase 1) is the same shape again -
+// task, then outcome ("success" | "failure" | "truncated") - kept here so
+// Phase 1's per-round reweighting has a lifetime total to seed from after
+// a restart, even though what it actually reads each round is the delta
+// between two in-process snapshots (see plr.go), not this field directly.
 //
 // rsi_round_duration_seconds/rsi_epoch_duration_seconds are different:
 // Histograms have no public API to seed their internal sum/count from a
@@ -41,6 +46,7 @@ type lifetimeMetricsState struct {
 	Epochs               int                       `json:"epochs"`
 	TaskEpisodes         map[string]int            `json:"task_episodes"`
 	ChainTruncationStage map[string]map[string]int `json:"chain_truncation_stage"`
+	TaskOutcomes         map[string]map[string]int `json:"task_outcomes"`
 }
 
 // lifetimeMetricsStateFile is where saveLifetimeMetricsState/

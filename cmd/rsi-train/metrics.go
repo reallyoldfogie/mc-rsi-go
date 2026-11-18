@@ -388,7 +388,30 @@ var (
 		Name: "rsi_chain_truncation_stage_total",
 		Help: "Truncated chain episodes (chain_mine etc.), by the furthest chain milestone reached before the episode ran out of steps.",
 	}, []string{"task", "stage"})
+
+	// metricCurriculumTaskWeight is the effective curriculum.Pool.TaskWeights
+	// value Select is currently drawing from, by task - not curriculum.json's
+	// own static value, which plrChainWeights (docs/plans/26 Phase 1) may
+	// have scaled up for a chain_* task this round. Set once per round, right
+	// alongside curriculumPool.TaskWeights itself, so a human watching the
+	// dashboard can see *when* and *by how much* PLR diverged from the
+	// operator-configured floor, instead of this being a silent adjustment
+	// only inferable from its downstream effect on task mix.
+	metricCurriculumTaskWeight = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "rsi_curriculum_task_weight",
+		Help: "The task-selection weight currently in effect for a task kind, including any Prioritized Level Replay adjustment on top of curriculum.json's own static value (see rsi_episodes_total for the outcome mix driving that adjustment).",
+	}, []string{"task"})
 )
+
+// setCurriculumTaskWeightMetrics publishes weights (whatever
+// curriculumPool.TaskWeights was just set to) to metricCurriculumTaskWeight,
+// one gauge per task - called from main.go right after each round's PLR
+// recomputation.
+func setCurriculumTaskWeightMetrics(weights map[string]float64) {
+	for task, weight := range weights {
+		metricCurriculumTaskWeight.WithLabelValues(task).Set(weight)
+	}
+}
 
 // recordEpochDiagnostics publishes the PPO objective, advantage, and
 // optimizer signals returned by either the plain or recurrent trainer.
@@ -765,6 +788,7 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 	task := e.currentTask()
 	if e.started {
 		metricEpisodesTotal.WithLabelValues(task, "truncated").Inc()
+		recordTaskOutcome(task, "truncated")
 		metricEpisodeLengthSteps.WithLabelValues(task, "truncated", episodeLengthPhase()).Observe(float64(e.steps))
 		metricEpisodeTerminationsTotal.WithLabelValues(task, "collector_truncation", episodeLengthPhase()).Inc()
 		if reporter, ok := e.env.(chainProgressReporter); ok {
@@ -869,6 +893,7 @@ func (e *instrumentedEnvironment) Step(ctx context.Context, action rl.Action) (r
 			}
 		}
 		metricEpisodesTotal.WithLabelValues(task, outcome).Inc()
+		recordTaskOutcome(task, outcome)
 		metricEpisodeLengthSteps.WithLabelValues(task, outcome, episodeLengthPhase()).Observe(float64(e.steps))
 		metricEpisodeTerminationsTotal.WithLabelValues(task, doneReason, episodeLengthPhase()).Inc()
 		if reporter, ok := e.env.(buriedSearchReporter); ok {
@@ -1036,6 +1061,70 @@ func seedChainTruncationStageCounts(counts map[string]map[string]int) {
 		for stage, n := range stages {
 			chainTruncationStageCounts[task][stage] = n
 			metricChainTruncationStage.WithLabelValues(task, stage).Add(float64(n))
+		}
+	}
+}
+
+// taskOutcomeCounts mirrors metricEpisodesTotal{task,outcome} the same way
+// chainTruncationStageCounts mirrors metricChainTruncationStage, and for
+// the same reason - this is what docs/plans/26 Phase 1 (Prioritized Level
+// Replay) reads to find which task is currently struggling most, since
+// metricEpisodesTotal's own CounterVec has no read-back API. Guarded by
+// its own mutex since recordTaskOutcome is called from every connected
+// environment's instrumentedEnvironment.Step/Reset, concurrently.
+var (
+	taskOutcomeCountsMu sync.Mutex
+	taskOutcomeCounts   = map[string]map[string]int{}
+)
+
+// recordTaskOutcome increments metricEpisodesTotal for (task, outcome),
+// and the same count in taskOutcomeCounts alongside it. outcome is
+// "success" | "failure" | "truncated" (see metricEpisodesTotal's Help).
+func recordTaskOutcome(task, outcome string) {
+	taskOutcomeCountsMu.Lock()
+	if taskOutcomeCounts[task] == nil {
+		taskOutcomeCounts[task] = map[string]int{}
+	}
+	taskOutcomeCounts[task][outcome]++
+	taskOutcomeCountsMu.Unlock()
+}
+
+// snapshotTaskOutcomeCounts returns a deep copy of taskOutcomeCounts'
+// current totals, for persisting alongside the other lifetime metrics
+// (see lifetimeMetricsState) and for Phase 1's own per-round delta (see
+// plr.go) - a copy so the caller can read or serialize it without holding
+// the lock for the duration.
+func snapshotTaskOutcomeCounts() map[string]map[string]int {
+	taskOutcomeCountsMu.Lock()
+	defer taskOutcomeCountsMu.Unlock()
+	out := make(map[string]map[string]int, len(taskOutcomeCounts))
+	for task, outcomes := range taskOutcomeCounts {
+		inner := make(map[string]int, len(outcomes))
+		for outcome, n := range outcomes {
+			inner[outcome] = n
+		}
+		out[task] = inner
+	}
+	return out
+}
+
+// seedTaskOutcomeCounts pre-populates both taskOutcomeCounts and
+// metricEpisodesTotal from a persisted lifetimeMetricsState.TaskOutcomes -
+// called once at startup, mirroring seedChainTruncationStageCounts. Phase
+// 1's own per-round delta (see plr.go) only ever diffs two snapshots taken
+// within the same process run, so a restart's seeded lifetime total never
+// itself produces a spurious delta - the first snapshot after a restart
+// just starts from a higher baseline.
+func seedTaskOutcomeCounts(counts map[string]map[string]int) {
+	taskOutcomeCountsMu.Lock()
+	defer taskOutcomeCountsMu.Unlock()
+	for task, outcomes := range counts {
+		if taskOutcomeCounts[task] == nil {
+			taskOutcomeCounts[task] = map[string]int{}
+		}
+		for outcome, n := range outcomes {
+			taskOutcomeCounts[task][outcome] = n
+			metricEpisodesTotal.WithLabelValues(task, outcome).Add(float64(n))
 		}
 	}
 }
