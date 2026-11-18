@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Network Utilization by Generation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #fcfcfb;
+    --page: #f9f9f7;
+    --fg: #0b0b0b;
+    --fg-muted: #52514e;
+    --fg-faint: #898781;
+    --panel-border: #e1e0d9;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --ref: #c3c2b7;
+    --series-0: #2a78d6;
+    --series-1: #eb6834;
+    --series-2: #1baf7a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #1a1a19;
+      --page: #0d0d0d;
+      --fg: #f0efec;
+      --fg-muted: #c3c2b7;
+      --fg-faint: #898781;
+      --panel-border: #2c2c2a;
+      --grid: #2c2c2a;
+      --axis: #383835;
+      --ref: #383835;
+      --series-0: #3987e5;
+      --series-1: #d95926;
+      --series-2: #199e70;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1a1a19;
+    --page: #0d0d0d;
+    --fg: #f0efec;
+    --fg-muted: #c3c2b7;
+    --fg-faint: #898781;
+    --panel-border: #2c2c2a;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --ref: #383835;
+    --series-0: #3987e5;
+    --series-1: #d95926;
+    --series-2: #199e70;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 24px max(16px, env(safe-area-inset-left, 0px)) 24px max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  .sub { color: var(--fg-muted); margin: 0; font-size: 0.95rem; }
+  .panel {
+    background: var(--bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .panel h2 { font-size: 1.05rem; margin: 0; }
+  .panel .note { color: var(--fg-muted); font-size: 0.85rem; margin: 0; }
+  svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .gridline { stroke: var(--grid); stroke-width: 1; }
+  .axis-line { stroke: var(--axis); stroke-width: 1; }
+  .tick { fill: var(--fg-muted); font-size: 11px; }
+  .axis-label { fill: var(--fg-faint); font-size: 11px; }
+  .phase-ref { stroke: var(--ref); stroke-width: 1; stroke-dasharray: 3 3; }
+  .phase-label { fill: var(--fg-faint); font-size: 10px; }
+  .series-line { fill: none; stroke-width: 2px; }
+  .series-line.series-0 { stroke: var(--series-0); }
+  .series-line.series-1 { stroke: var(--series-1); }
+  .series-line.series-2 { stroke: var(--series-2); }
+  .series-dot { stroke: var(--bg); stroke-width: 1.5px; cursor: default; }
+  .series-dot.series-0 { fill: var(--series-0); }
+  .series-dot.series-1 { fill: var(--series-1); }
+  .series-dot.series-2 { fill: var(--series-2); }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.85rem; color: var(--fg-muted); }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .legend-swatch.series-0 { background: var(--series-0); }
+  .legend-swatch.series-1 { background: var(--series-1); }
+  .legend-swatch.series-2 { background: var(--series-2); }
+  details { font-size: 0.85rem; color: var(--fg-muted); }
+  details summary { cursor: pointer; }
+  code { font-size: 0.85em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Network Utilization by Generation</h1>
+    <p class="sub">multi-step-2026-10-31-recurrent-cold-256x3, recurrent LSTM policy trunk, 3 hidden layers. Measured 2026-11-14 via <code>cmd/checkpoint-health</code> against generations 0&ndash;7.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Active units by layer</h2>
+    <p class="note">Fraction of each hidden layer's ReLU units that fire for at least one of 256 fixed probe observations, measured directly from each generation's saved checkpoint weights (<code>pkg/nethealth.Measure</code>) &mdash; no live training process or Prometheus required.</p>
+    <svg viewBox="0 0 640 300" role="img" aria-label="Line chart of active unit fraction for three hidden layers across generations 0 through 7. Layer 1 stays near 99-100%% throughout. Layer 2 declines from 100%% to 55%%. Layer 3 declines from 98%% at generation 0 to 32%% at generation 5, then recovers to 48%% and 41%% at generations 6 and 7.">
+    <line class="gridline" x1="44" x2="616" y1="264.0" y2="264.0"/>
+    <text class="tick" x="36" y="268.0" text-anchor="end">0%</text>
+    <line class="gridline" x1="44" x2="616" y1="203.0" y2="203.0"/>
+    <text class="tick" x="36" y="207.0" text-anchor="end">25%</text>
+    <line class="gridline" x1="44" x2="616" y1="142.0" y2="142.0"/>
+    <text class="tick" x="36" y="146.0" text-anchor="end">50%</text>
+    <line class="gridline" x1="44" x2="616" y1="81.0" y2="81.0"/>
+    <text class="tick" x="36" y="85.0" text-anchor="end">75%</text>
+    <line class="gridline" x1="44" x2="616" y1="20.0" y2="20.0"/>
+    <text class="tick" x="36" y="24.0" text-anchor="end">100%</text>
+    <text class="tick" x="44.0" y="280" text-anchor="middle">0</text>
+    <text class="tick" x="125.7" y="280" text-anchor="middle">1</text>
+    <text class="tick" x="207.4" y="280" text-anchor="middle">2</text>
+    <text class="tick" x="289.1" y="280" text-anchor="middle">3</text>
+    <text class="tick" x="370.9" y="280" text-anchor="middle">4</text>
+    <text class="tick" x="452.6" y="280" text-anchor="middle">5</text>
+    <text class="tick" x="534.3" y="280" text-anchor="middle">6</text>
+    <text class="tick" x="616.0" y="280" text-anchor="middle">7</text>
+    <text class="axis-label" x="616" y="294" text-anchor="end">Generation</text>
+    <line class="axis-line" x1="44" x2="44" y1="20" y2="264"/>
+    <line class="axis-line" x1="44" x2="616" y1="264" y2="264"/>
+    <line class="phase-ref" x1="534.3" x2="534.3" y1="20" y2="264"/>
+    <text class="phase-label" x="537.3" y="30">Phase 4</text>
+    <line class="phase-ref" x1="616.0" x2="616.0" y1="20" y2="264"/>
+    <text class="phase-label" x="619.0" y="30">+chain_mine</text>
+    <path class="series-line series-0" d="M 44.0 20.0 L 125.7 21.9 L 207.4 21.0 L 289.1 21.0 L 370.9 21.9 L 452.6 21.9 L 534.3 21.9 L 616.0 23.8"/>
+    <circle class="series-dot series-0" cx="44.0" cy="20.0" r="4"><title>Layer 1, generation 0: 100%</title></circle>
+    <circle class="series-dot series-0" cx="125.7" cy="21.9" r="4"><title>Layer 1, generation 1: 99%</title></circle>
+    <circle class="series-dot series-0" cx="207.4" cy="21.0" r="4"><title>Layer 1, generation 2: 100%</title></circle>
+    <circle class="series-dot series-0" cx="289.1" cy="21.0" r="4"><title>Layer 1, generation 3: 100%</title></circle>
+    <circle class="series-dot series-0" cx="370.9" cy="21.9" r="4"><title>Layer 1, generation 4: 99%</title></circle>
+    <circle class="series-dot series-0" cx="452.6" cy="21.9" r="4"><title>Layer 1, generation 5: 99%</title></circle>
+    <circle class="series-dot series-0" cx="534.3" cy="21.9" r="4"><title>Layer 1, generation 6: 99%</title></circle>
+    <circle class="series-dot series-0" cx="616.0" cy="23.8" r="4"><title>Layer 1, generation 7: 98%</title></circle>
+    <path class="series-line series-1" d="M 44.0 20.0 L 125.7 55.3 L 207.4 68.6 L 289.1 70.5 L 370.9 82.9 L 452.6 99.1 L 534.3 102.9 L 616.0 128.7"/>
+    <circle class="series-dot series-1" cx="44.0" cy="20.0" r="4"><title>Layer 2, generation 0: 100%</title></circle>
+    <circle class="series-dot series-1" cx="125.7" cy="55.3" r="4"><title>Layer 2, generation 1: 86%</title></circle>
+    <circle class="series-dot series-1" cx="207.4" cy="68.6" r="4"><title>Layer 2, generation 2: 80%</title></circle>
+    <circle class="series-dot series-1" cx="289.1" cy="70.5" r="4"><title>Layer 2, generation 3: 79%</title></circle>
+    <circle class="series-dot series-1" cx="370.9" cy="82.9" r="4"><title>Layer 2, generation 4: 74%</title></circle>
+    <circle class="series-dot series-1" cx="452.6" cy="99.1" r="4"><title>Layer 2, generation 5: 68%</title></circle>
+    <circle class="series-dot series-1" cx="534.3" cy="102.9" r="4"><title>Layer 2, generation 6: 66%</title></circle>
+    <circle class="series-dot series-1" cx="616.0" cy="128.7" r="4"><title>Layer 2, generation 7: 55%</title></circle>
+    <path class="series-line series-2" d="M 44.0 23.8 L 125.7 104.8 L 207.4 150.6 L 289.1 159.2 L 370.9 170.6 L 452.6 186.8 L 534.3 146.8 L 616.0 163.9"/>
+    <circle class="series-dot series-2" cx="44.0" cy="23.8" r="4"><title>Layer 3, generation 0: 98%</title></circle>
+    <circle class="series-dot series-2" cx="125.7" cy="104.8" r="4"><title>Layer 3, generation 1: 65%</title></circle>
+    <circle class="series-dot series-2" cx="207.4" cy="150.6" r="4"><title>Layer 3, generation 2: 46%</title></circle>
+    <circle class="series-dot series-2" cx="289.1" cy="159.2" r="4"><title>Layer 3, generation 3: 43%</title></circle>
+    <circle class="series-dot series-2" cx="370.9" cy="170.6" r="4"><title>Layer 3, generation 4: 38%</title></circle>
+    <circle class="series-dot series-2" cx="452.6" cy="186.8" r="4"><title>Layer 3, generation 5: 32%</title></circle>
+    <circle class="series-dot series-2" cx="534.3" cy="146.8" r="4"><title>Layer 3, generation 6: 48%</title></circle>
+    <circle class="series-dot series-2" cx="616.0" cy="163.9" r="4"><title>Layer 3, generation 7: 41%</title></circle>
+    </svg>
+    <div class="legend">
+      <div class="legend-item"><span class="legend-swatch series-0"></span>Layer 1</div>
+      <div class="legend-item"><span class="legend-swatch series-1"></span>Layer 2</div>
+      <div class="legend-item"><span class="legend-swatch series-2"></span>Layer 3</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Unit correlation by layer</h2>
+    <p class="note">Mean absolute pairwise correlation among each layer's active units across the same probes. High means many units behave near-identically (redundant, unused headroom); low means units are already doing distinct work.</p>
+    <svg viewBox="0 0 640 300" role="img" aria-label="Line chart of mean unit correlation for three hidden layers across generations 0 through 7. Layer 3's correlation rises from 0.08 at generation 0 to a peak of 0.47 at generation 4, then falls to 0.23-0.25 at generations 6 and 7.">
+    <line class="gridline" x1="44" x2="616" y1="264.0" y2="264.0"/>
+    <text class="tick" x="36" y="268.0" text-anchor="end">0.00</text>
+    <line class="gridline" x1="44" x2="616" y1="203.0" y2="203.0"/>
+    <text class="tick" x="36" y="207.0" text-anchor="end">0.12</text>
+    <line class="gridline" x1="44" x2="616" y1="142.0" y2="142.0"/>
+    <text class="tick" x="36" y="146.0" text-anchor="end">0.25</text>
+    <line class="gridline" x1="44" x2="616" y1="81.0" y2="81.0"/>
+    <text class="tick" x="36" y="85.0" text-anchor="end">0.38</text>
+    <line class="gridline" x1="44" x2="616" y1="20.0" y2="20.0"/>
+    <text class="tick" x="36" y="24.0" text-anchor="end">0.50</text>
+    <text class="tick" x="44.0" y="280" text-anchor="middle">0</text>
+    <text class="tick" x="125.7" y="280" text-anchor="middle">1</text>
+    <text class="tick" x="207.4" y="280" text-anchor="middle">2</text>
+    <text class="tick" x="289.1" y="280" text-anchor="middle">3</text>
+    <text class="tick" x="370.9" y="280" text-anchor="middle">4</text>
+    <text class="tick" x="452.6" y="280" text-anchor="middle">5</text>
+    <text class="tick" x="534.3" y="280" text-anchor="middle">6</text>
+    <text class="tick" x="616.0" y="280" text-anchor="middle">7</text>
+    <text class="axis-label" x="616" y="294" text-anchor="end">Generation</text>
+    <line class="axis-line" x1="44" x2="44" y1="20" y2="264"/>
+    <line class="axis-line" x1="44" x2="616" y1="264" y2="264"/>
+    <line class="phase-ref" x1="534.3" x2="534.3" y1="20" y2="264"/>
+    <text class="phase-label" x="537.3" y="30">Phase 4</text>
+    <line class="phase-ref" x1="616.0" x2="616.0" y1="20" y2="264"/>
+    <text class="phase-label" x="619.0" y="30">+chain_mine</text>
+    <path class="series-line series-0" d="M 44.0 223.5 L 125.7 218.3 L 207.4 214.5 L 289.1 209.9 L 370.9 199.9 L 452.6 205.3 L 534.3 208.8 L 616.0 209.5"/>
+    <circle class="series-dot series-0" cx="44.0" cy="223.5" r="4"><title>Layer 1, generation 0: 0.08</title></circle>
+    <circle class="series-dot series-0" cx="125.7" cy="218.3" r="4"><title>Layer 1, generation 1: 0.09</title></circle>
+    <circle class="series-dot series-0" cx="207.4" cy="214.5" r="4"><title>Layer 1, generation 2: 0.10</title></circle>
+    <circle class="series-dot series-0" cx="289.1" cy="209.9" r="4"><title>Layer 1, generation 3: 0.11</title></circle>
+    <circle class="series-dot series-0" cx="370.9" cy="199.9" r="4"><title>Layer 1, generation 4: 0.13</title></circle>
+    <circle class="series-dot series-0" cx="452.6" cy="205.3" r="4"><title>Layer 1, generation 5: 0.12</title></circle>
+    <circle class="series-dot series-0" cx="534.3" cy="208.8" r="4"><title>Layer 1, generation 6: 0.11</title></circle>
+    <circle class="series-dot series-0" cx="616.0" cy="209.5" r="4"><title>Layer 1, generation 7: 0.11</title></circle>
+    <path class="series-line series-1" d="M 44.0 223.1 L 125.7 218.9 L 207.4 205.0 L 289.1 183.5 L 370.9 168.9 L 452.6 185.4 L 534.3 200.5 L 616.0 201.3"/>
+    <circle class="series-dot series-1" cx="44.0" cy="223.1" r="4"><title>Layer 2, generation 0: 0.08</title></circle>
+    <circle class="series-dot series-1" cx="125.7" cy="218.9" r="4"><title>Layer 2, generation 1: 0.09</title></circle>
+    <circle class="series-dot series-1" cx="207.4" cy="205.0" r="4"><title>Layer 2, generation 2: 0.12</title></circle>
+    <circle class="series-dot series-1" cx="289.1" cy="183.5" r="4"><title>Layer 2, generation 3: 0.16</title></circle>
+    <circle class="series-dot series-1" cx="370.9" cy="168.9" r="4"><title>Layer 2, generation 4: 0.19</title></circle>
+    <circle class="series-dot series-1" cx="452.6" cy="185.4" r="4"><title>Layer 2, generation 5: 0.16</title></circle>
+    <circle class="series-dot series-1" cx="534.3" cy="200.5" r="4"><title>Layer 2, generation 6: 0.13</title></circle>
+    <circle class="series-dot series-1" cx="616.0" cy="201.3" r="4"><title>Layer 2, generation 7: 0.13</title></circle>
+    <path class="series-line series-2" d="M 44.0 222.6 L 125.7 170.6 L 207.4 128.5 L 289.1 64.3 L 370.9 32.6 L 452.6 105.8 L 534.3 151.7 L 616.0 144.4"/>
+    <circle class="series-dot series-2" cx="44.0" cy="222.6" r="4"><title>Layer 3, generation 0: 0.08</title></circle>
+    <circle class="series-dot series-2" cx="125.7" cy="170.6" r="4"><title>Layer 3, generation 1: 0.19</title></circle>
+    <circle class="series-dot series-2" cx="207.4" cy="128.5" r="4"><title>Layer 3, generation 2: 0.28</title></circle>
+    <circle class="series-dot series-2" cx="289.1" cy="64.3" r="4"><title>Layer 3, generation 3: 0.41</title></circle>
+    <circle class="series-dot series-2" cx="370.9" cy="32.6" r="4"><title>Layer 3, generation 4: 0.47</title></circle>
+    <circle class="series-dot series-2" cx="452.6" cy="105.8" r="4"><title>Layer 3, generation 5: 0.32</title></circle>
+    <circle class="series-dot series-2" cx="534.3" cy="151.7" r="4"><title>Layer 3, generation 6: 0.23</title></circle>
+    <circle class="series-dot series-2" cx="616.0" cy="144.4" r="4"><title>Layer 3, generation 7: 0.25</title></circle>
+    </svg>
+    <div class="legend">
+      <div class="legend-item"><span class="legend-swatch series-0"></span>Layer 1</div>
+      <div class="legend-item"><span class="legend-swatch series-1"></span>Layer 2</div>
+      <div class="legend-item"><span class="legend-swatch series-2"></span>Layer 3</div>
+    </div>
+  </div>
+
+  <details>
+    <summary>How this was measured</summary>
+    <p>Each generation's saved policy-trunk weights are run against a fixed, deterministic set of 256 synthetic probe observations (same probes for every generation, so the numbers are directly comparable). This is a pure function of the saved weights &mdash; no live rollout data or environment interaction is involved. Dashed reference lines mark generation 6 (Phase 4: <code>goto</code>/<code>mine</code>/<code>craft</code> reintroduced alongside <code>mine_buried</code>) and generation 7 (Phase 5: <code>chain_mine</code> enabled). Command: <code>./bin/checkpoint-health -checkpoint-dir runs/multi-step-2026-10-31-recurrent-cold-256x3/checkpoints-recurrent-lstm/ -generation N -json</code>, run for N = 0..7. See <a href="plans/21-buried-mining-success.md">docs/plans/21-buried-mining-success.md</a> for the phases referenced above.</p>
+  </details>
+</div>
+</body>
+</html>

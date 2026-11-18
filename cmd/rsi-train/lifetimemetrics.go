@@ -18,7 +18,9 @@ import (
 // seeding it directly with Add() at startup is enough to make it restart-
 // surviving at the source - panels can read it raw. rsi_epochs_total is
 // the same story and doesn't even need a field here; see Epochs below for
-// why it still has one.
+// why it still has one. ChainTruncationStage (rsi_chain_truncation_stage_total,
+// added 2026-11-16) is the same shape as TaskEpisodes, just two labels deep
+// instead of one - task, then stage.
 //
 // rsi_round_duration_seconds/rsi_epoch_duration_seconds are different:
 // Histograms have no public API to seed their internal sum/count from a
@@ -34,10 +36,11 @@ import (
 // would already give the same number, so this file's own round-trip test
 // doesn't depend on main.go's wiring being correct.
 type lifetimeMetricsState struct {
-	RoundDurationSeconds float64        `json:"round_duration_seconds"`
-	EpochDurationSeconds float64        `json:"epoch_duration_seconds"`
-	Epochs               int            `json:"epochs"`
-	TaskEpisodes         map[string]int `json:"task_episodes"`
+	RoundDurationSeconds float64                   `json:"round_duration_seconds"`
+	EpochDurationSeconds float64                   `json:"epoch_duration_seconds"`
+	Epochs               int                       `json:"epochs"`
+	TaskEpisodes         map[string]int            `json:"task_episodes"`
+	ChainTruncationStage map[string]map[string]int `json:"chain_truncation_stage"`
 }
 
 // lifetimeMetricsStateFile is where saveLifetimeMetricsState/

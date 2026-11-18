@@ -33,6 +33,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/nethealth"
 )
 
 // evaluationInProgress is true from the first OnBeforeEvaluation call of a
@@ -347,8 +348,8 @@ var (
 	// up at each.
 	metricEpisodeLengthSteps = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "rsi_episode_length_steps",
-		Help:    "How many environment steps an episode actually ran before ending, by task, outcome, and phase (\"training\" | \"eval\" - a training episode's step cap is 100, an evaluation one's is 200, so mixing them without this label made a success/truncated episode well past 100 look impossible when it's actually just from evaluation; see -eval-episode-len). truncated episodes land at (or just under) the active step cap almost by definition - what this metric actually reveals is where success/failure episodes fall relative to that cap: a tail hugging the cap means some near-misses might finish with a slightly larger budget; a tail that's short, with truncation making up the rest, means the episodes that don't finish are stuck early rather than merely short on room. See docs/plans/13's step-budget investigation.",
-		Buckets: []float64{1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 100, 130, 160, 200},
+		Help:    "How many environment steps an episode actually ran before ending, by task, outcome, and phase (\"training\" | \"eval\" - a training episode's step cap is whatever -trainer-config's episode_len says (300 for this run, not the library default of 100), an evaluation one's is 200, so mixing them without this label made a success/truncated episode well past 100 look impossible when it's actually just from evaluation; see -eval-episode-len). truncated episodes land at (or just under) the active step cap almost by definition - what this metric actually reveals is where success/failure episodes fall relative to that cap: a tail hugging the cap means some near-misses might finish with a slightly larger budget; a tail that's short, with truncation making up the rest, means the episodes that don't finish are stuck early rather than merely short on room. See docs/plans/13's step-budget investigation. Buckets widened to 500 2026-11-16 (chain_mine truncation-stage investigation): the old top bucket of 200 predated this run's 300-step training cap, so every truncated episode landed in the +Inf bucket indistinguishably - unable to tell a cap of 205 from one of 300 apart, or show whether a bumped step budget (e.g. to 400-500) would actually resolve them.",
+		Buckets: []float64{1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 100, 130, 160, 200, 250, 300, 350, 400, 450, 500},
 	}, []string{"task", "outcome", "phase"})
 
 	// metricTaskEpisodesTotal is only ever incremented when -curriculum-config
@@ -374,6 +375,19 @@ var (
 		Help:    "How many of the four buried-search exploration quadrants were marked before the episode ended.",
 		Buckets: []float64{0, 1, 2, 3, 4},
 	}, []string{"task", "outcome"})
+
+	// metricChainTruncationStage only fires for a truncated episode whose
+	// wrapped env implements chainProgressReporter and reports active=true
+	// (chain_mine and the other chain_* tasks). stage is the furthest
+	// chainState milestone reached: "none" | "got_log" | "got_planks" |
+	// "got_table" | "table_placed" | "goal_crafted" — lets a rising
+	// chain_mine truncated rate be told apart as a step-budget problem
+	// (stage stays late, e.g. "goal_crafted", meaning only the ore search
+	// ran out of time) vs. a behavior regression (stage clusters early).
+	metricChainTruncationStage = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "rsi_chain_truncation_stage_total",
+		Help: "Truncated chain episodes (chain_mine etc.), by the furthest chain milestone reached before the episode ran out of steps.",
+	}, []string{"task", "stage"})
 )
 
 // recordEpochDiagnostics publishes the PPO objective, advantage, and
@@ -393,9 +407,9 @@ func recordEpochDiagnostics(stats ppo.EpochStats) {
 }
 
 // recordNetworkHealth publishes h. Labels its per-layer gauges "1", "2", ...
-// in trunk order (see networkHealth.LayerActive), whatever the network's
+// in trunk order (see nethealth.Health.LayerActive), whatever the network's
 // actual depth happens to be.
-func recordNetworkHealth(h networkHealth) {
+func recordNetworkHealth(h nethealth.Health) {
 	for i, active := range h.LayerActive {
 		metricNetworkActiveUnits.WithLabelValues(strconv.Itoa(i + 1)).Set(active)
 	}
@@ -701,6 +715,12 @@ type buriedSearchReporter interface {
 	BuriedSearchStats() (active bool, everVisible bool, quadrantsExplored int)
 }
 
+// chainProgressReporter is implemented by mc-agent rlenv.Environment
+// (ChainProgress). Optional so test fakes need not implement it.
+type chainProgressReporter interface {
+	ChainProgress() (active bool, stage string)
+}
+
 func environmentDoneReason(env rl.Environment) string {
 	if reporter, ok := env.(doneReasonReporter); ok {
 		if reason := reporter.DoneReason(); reason != "" {
@@ -747,6 +767,11 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 		metricEpisodesTotal.WithLabelValues(task, "truncated").Inc()
 		metricEpisodeLengthSteps.WithLabelValues(task, "truncated", episodeLengthPhase()).Observe(float64(e.steps))
 		metricEpisodeTerminationsTotal.WithLabelValues(task, "collector_truncation", episodeLengthPhase()).Inc()
+		if reporter, ok := e.env.(chainProgressReporter); ok {
+			if active, stage := reporter.ChainProgress(); active {
+				recordChainTruncationStage(task, stage)
+			}
+		}
 		e.registry.updateEpisode(e.index, func(s *agentSnapshot) {
 			s.LastOutcome = "truncated"
 			s.LastTerminationReason = "collector_truncation"
@@ -886,21 +911,15 @@ func effectiveTimePenalty(v float64) float64 {
 }
 
 // actionName is the metric label for one of rlenv's discrete actions.
+// Delegates to rlenv.ActionName (mc-agent) rather than keeping an
+// independent copy here — found live, 2026-11-14: this switch only ever
+// named the original five actions and was never updated as rlenv's own
+// action space grew to 21, so every one of the other sixteen silently
+// reported as "unknown" in every rsi_action_mask_total series. rlenv's own
+// table lives right next to the action constants it names, so it's the
+// one that's actually kept in sync when a new action is added.
 func actionName(action rl.Action) string {
-	switch action {
-	case rlenv.ActionWait:
-		return "wait"
-	case rlenv.ActionGoToTarget:
-		return "goto"
-	case rlenv.ActionMine:
-		return "mine"
-	case rlenv.ActionCraft:
-		return "craft"
-	case rlenv.ActionPlace:
-		return "place"
-	default:
-		return "unknown"
-	}
+	return rlenv.ActionName(action)
 }
 
 // taskEpisodeCounts mirrors metricTaskEpisodesTotal in plain Go state, so
@@ -955,5 +974,68 @@ func seedTaskEpisodeCounts(counts map[string]int) {
 	for name, n := range counts {
 		taskEpisodeCounts[name] = n
 		metricTaskEpisodesTotal.WithLabelValues(name).Add(float64(n))
+	}
+}
+
+// chainTruncationStageCounts mirrors metricChainTruncationStage the same
+// way taskEpisodeCounts mirrors metricTaskEpisodesTotal, and for the same
+// reason: promauto's CounterVec has no public "read all current values"
+// API, so this plain nested map (task -> stage -> count) is what
+// snapshotChainTruncationStageCounts persists. Guarded by its own mutex
+// since recordChainTruncationStage is called from every connected
+// environment's instrumentedEnvironment.Reset, concurrently.
+var (
+	chainTruncationStageCountsMu sync.Mutex
+	chainTruncationStageCounts   = map[string]map[string]int{}
+)
+
+// recordChainTruncationStage increments metricChainTruncationStage for
+// (task, stage), and the same count in chainTruncationStageCounts
+// alongside it. The caller (instrumentedEnvironment.Reset) already knows
+// chainProgressReporter reported active=true, so there's no "" filtering
+// here the way recordTaskSelection filters "unknown".
+func recordChainTruncationStage(task, stage string) {
+	metricChainTruncationStage.WithLabelValues(task, stage).Inc()
+	chainTruncationStageCountsMu.Lock()
+	if chainTruncationStageCounts[task] == nil {
+		chainTruncationStageCounts[task] = map[string]int{}
+	}
+	chainTruncationStageCounts[task][stage]++
+	chainTruncationStageCountsMu.Unlock()
+}
+
+// snapshotChainTruncationStageCounts returns a deep copy of
+// chainTruncationStageCounts' current totals, for persisting alongside the
+// other lifetime metrics (see lifetimeMetricsState) - a copy so the caller
+// can serialize it without holding the lock across a write.
+func snapshotChainTruncationStageCounts() map[string]map[string]int {
+	chainTruncationStageCountsMu.Lock()
+	defer chainTruncationStageCountsMu.Unlock()
+	out := make(map[string]map[string]int, len(chainTruncationStageCounts))
+	for task, stages := range chainTruncationStageCounts {
+		inner := make(map[string]int, len(stages))
+		for stage, n := range stages {
+			inner[stage] = n
+		}
+		out[task] = inner
+	}
+	return out
+}
+
+// seedChainTruncationStageCounts pre-populates both
+// chainTruncationStageCounts and metricChainTruncationStage from a
+// persisted lifetimeMetricsState.ChainTruncationStage - called once at
+// startup, mirroring seedTaskEpisodeCounts.
+func seedChainTruncationStageCounts(counts map[string]map[string]int) {
+	chainTruncationStageCountsMu.Lock()
+	defer chainTruncationStageCountsMu.Unlock()
+	for task, stages := range counts {
+		if chainTruncationStageCounts[task] == nil {
+			chainTruncationStageCounts[task] = map[string]int{}
+		}
+		for stage, n := range stages {
+			chainTruncationStageCounts[task][stage] = n
+			metricChainTruncationStage.WithLabelValues(task, stage).Add(float64(n))
+		}
 	}
 }

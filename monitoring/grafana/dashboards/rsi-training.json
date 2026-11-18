@@ -1530,17 +1530,17 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum(rate(rsi_episode_length_steps_bucket{task=~\"chain_place|chain_use\",phase=\"training\"}[10m])) by (le, task, outcome))",
+          "expr": "histogram_quantile(0.5, sum(rate(rsi_episode_length_steps_bucket{phase=\"training\"}[10m])) by (le, task, outcome))",
           "refId": "A",
           "legendFormat": "p50 {{task}}/{{outcome}}"
         },
         {
-          "expr": "histogram_quantile(0.9, sum(rate(rsi_episode_length_steps_bucket{task=~\"chain_place|chain_use\",phase=\"training\"}[10m])) by (le, task, outcome))",
+          "expr": "histogram_quantile(0.9, sum(rate(rsi_episode_length_steps_bucket{phase=\"training\"}[10m])) by (le, task, outcome))",
           "refId": "B",
           "legendFormat": "p90 {{task}}/{{outcome}}"
         },
         {
-          "expr": "histogram_quantile(0.99, sum(rate(rsi_episode_length_steps_bucket{task=~\"chain_place|chain_use\",phase=\"training\"}[10m])) by (le, task, outcome))",
+          "expr": "histogram_quantile(0.99, sum(rate(rsi_episode_length_steps_bucket{phase=\"training\"}[10m])) by (le, task, outcome))",
           "refId": "C",
           "legendFormat": "p99 {{task}}/{{outcome}}"
         }
@@ -1966,6 +1966,64 @@
         },
         "tooltip": {
           "mode": "multi"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "title": "Chain truncation diagnostics",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 239
+      },
+      "id": 121,
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "type": "bargauge",
+      "title": "Chain truncation stage (how far a truncated chain episode got)",
+      "description": "sum by (task, stage) (increase(rsi_chain_truncation_stage_total[$__range])) \u2014 for a chain episode (chain_mine etc.) that truncated (ran out of steps before Step ever returned Done=true), the furthest chainState milestone it had reached: none -> got_log -> got_planks -> got_table -> table_placed -> goal_crafted. Added 2026-11-16 alongside the metric itself (mc-agent rlenv.Environment.ChainProgress, cmd/rsi-train/metrics.go's chainProgressReporter) to tell apart a step-budget problem (stage clusters late, e.g. goal_crafted, meaning only the post-craft ore search ran out of time) from a behavior regression (stage clusters early). Currently only chain_mine has nonzero curriculum weight, so chain_mine is the only task expected to show data. Uses increase() over the dashboard's own time range rather than the raw counter because this metric is NOT in lifetimemetrics.go's restart-surviving allowlist (unlike rsi_task_episodes_total) \u2014 it resets to zero on every trainer restart, so there is no true all-time total to read directly yet.",
+      "id": 122,
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 240
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum by (task, stage) (increase(rsi_chain_truncation_stage_total[$__range]))",
+          "legendFormat": "{{task}} / {{stage}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              }
+            ]
+          }
+        }
+      },
+      "options": {
+        "displayMode": "gradient",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
         }
       }
     }

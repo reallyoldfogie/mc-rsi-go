@@ -42,6 +42,8 @@ See `architecture.md` for a fuller explanation of how these fit together, with a
 
 - **New to the project?** Read `architecture.md`, then `glossary.md` as you hit unfamiliar terms.
 - **Want to set this up and run it yourself?** Read `getting-started.md`.
+- **Opened a `.onnx` export in Netron and don't know what you're looking at?** Read
+  `network-architecture.md`.
 - **Want to know what's actually built vs. still planned?** Read `plans/00-rsi-trainer-roadmap.md`
   — it's more technical, but its "Status" section at the top always has the current, honest picture
   (this project's documentation culture insists on re-verifying claims against real code rather

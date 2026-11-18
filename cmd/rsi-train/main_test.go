@@ -16,6 +16,7 @@ import (
 	mctesting "github.com/reallyoldfogie/mc-agent/testing"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/nethealth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -511,9 +512,9 @@ func TestLoadOrInitTeacherAndHealthHandleADeepenedCheckpoint(t *testing.T) {
 	assert.Equal(t, observationSize, loaded.InputSize())
 	assert.Equal(t, actionSpace, loaded.OutputSize())
 
-	health := measureNetworkHealth(loaded)
+	health := nethealth.Measure(loaded)
 	assert.Len(t, health.LayerActive, 3)
-	assert.False(t, health.dead(), "a freshly-deepened (function-preserving) network must still look healthy")
+	assert.False(t, health.Dead(), "a freshly-deepened (function-preserving) network must still look healthy")
 }
 
 // TestLoadOrInitTeacherRecurrentCreatesAndPersistsGenerationZero mirrors
@@ -612,9 +613,9 @@ func TestLoadOrInitTeacherRecurrentWarmStartsFromANonRecurrentGeneration(t *test
 func TestMeasureNetworkHealthToleratesAFreshNetworkOfAnyDepth(t *testing.T) {
 	for _, numHiddenLayers := range []int{1, 2, 3, 5} {
 		p := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 17, 32, 4, numHiddenLayers)
-		h := measureNetworkHealth(p)
+		h := nethealth.Measure(p)
 		assert.Len(t, h.LayerActive, numHiddenLayers)
-		assert.False(t, h.dead(), "numHiddenLayers=%d", numHiddenLayers)
+		assert.False(t, h.Dead(), "numHiddenLayers=%d", numHiddenLayers)
 	}
 }
 

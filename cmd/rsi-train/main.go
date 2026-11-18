@@ -55,6 +55,7 @@ import (
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum/rlenvadapter"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/nethealth"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/parallelenv"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/sshtunnel"
 )
@@ -78,6 +79,9 @@ func main() {
 type flags struct {
 	checkpointDir                         string
 	packetLogs                            bool
+	logFile                               string
+	logMaxSizeMB                          int
+	logMaxBackups                         int
 	mcAgentConfigPath                     string
 	trainerConfigPath                     string
 	epochsPerGeneration                   int
@@ -136,6 +140,9 @@ func parseFlags(args []string) (flags, error) {
 	fs.StringVar(&runConfigPath, runConfigFlagName, "", "optional path to a JSON file of {\"flag-name\": value} pairs (literal flag names, without the leading '-') applied as this command's own flag defaults before the real command-line arguments are parsed - a flag given on the command line always wins over the same key in this file. A key starting with \"_\" is ignored (a documentation-only comment, matching curriculum.json's own \"_comment\" convention - JSON itself has no comment syntax). The key \"run-config\" is rejected if it appears inside the file (no recursion). See docs/plans/22-run-config-file.md.")
 	fs.StringVar(&f.checkpointDir, "checkpoint-dir", "", "directory to load the latest generation from (if any) and save new ones into (required)")
 	fs.BoolVar(&f.packetLogs, "packet-logs", false, "write each bot's packet/agent log to <checkpoint-dir>/packet-logs (roughly 15 GB a day with 7 bots; off by default)")
+	fs.StringVar(&f.logFile, "log-file", "", "path this process's own stdout/stderr should be redirected to and rotated (found live, 2026-11-14: a train.log fed by shell '>>' redirection with no rotation grew to 148GB). Checked once per round, never mid-round (so a round's output is never split across two files): if the file at this path has grown past -log-max-size-mb, it's renamed aside with a round number/timestamp suffix, gzip-compressed in the background, and a fresh file takes its place at this same path — mc-agent's own per-agent loggers write straight to os.Stdout (bypassing the standard `log`/`slog` packages entirely), so this redirects the OS-level file descriptors (syscall.Dup2), not just this command's own log.Printf output, otherwise most of what fills the disk would be missed. Empty (the default) disables rotation entirely and preserves existing behavior — whatever already has stdout/stderr (typically a shell '>>' redirect) keeps getting everything, unrotated, same as always.")
+	fs.IntVar(&f.logMaxSizeMB, "log-max-size-mb", 1024, "rotate -log-file once it exceeds this size; ignored if -log-file is empty")
+	fs.IntVar(&f.logMaxBackups, "log-max-backups", 20, "keep at most this many compressed rotated segments (oldest deleted first) alongside -log-file; ignored if -log-file is empty")
 	fs.StringVar(&f.mcAgentConfigPath, "mc-agent-config", "", "path to mc-agent's own config.Settings JSON file — connection, RCON, the rlenv task, replay recording (required)")
 	fs.StringVar(&f.trainerConfigPath, "trainer-config", "", "optional path to a cRL-go config.Settings JSON file (PPO hyperparameters); config.Default() applies if unset")
 	fs.IntVar(&f.epochsPerGeneration, "epochs-per-generation", 50, "PPO epochs the Student trains for before facing evaluation against the Teacher")
@@ -458,10 +465,10 @@ func run(args []string) error {
 	}
 	exporter.setTeacher(teacherParams, rec)
 	log.Printf("starting from generation %d (provenance=%s)", rec.Generation, rec.Provenance)
-	startHealth := measureNetworkHealth(teacherParams)
+	startHealth := nethealth.Measure(teacherParams)
 	recordNetworkHealth(startHealth)
-	log.Printf("policy network health: %s active, logit std %.3f", formatLayerActive(startHealth.LayerActive), startHealth.LogitStd)
-	if startHealth.dead() {
+	log.Printf("policy network health: %s active, logit std %.3f", nethealth.FormatLayerActive(startHealth.LayerActive), startHealth.LogitStd)
+	if startHealth.Dead() {
 		return fmt.Errorf("generation %d: %w; start from a fresh network instead (move the checkpoint directory aside)", rec.Generation, errNetworkDead)
 	}
 	metricGeneration.Set(float64(rec.Generation))
@@ -537,11 +544,11 @@ func run(args []string) error {
 			}
 			metricBestReturnAllTime.Set(float64(progress.BestReturn))
 			log.Printf("  epoch %d: average return %.3f, samples %d", stats.Epoch, stats.AverageReturn, stats.SampleCount)
-			health := measureNetworkHealth(params)
+			health := nethealth.Measure(params)
 			recordNetworkHealth(health)
-			if health.dead() {
+			if health.Dead() {
 				deadEpochs++
-				log.Printf("  WARNING: policy network looks dead (%s active, logit std %.4f), %d of %d epochs before aborting", formatLayerActive(health.LayerActive), health.LogitStd, deadEpochs, deadEpochsBeforeAbort)
+				log.Printf("  WARNING: policy network looks dead (%s active, logit std %.4f), %d of %d epochs before aborting", nethealth.FormatLayerActive(health.LayerActive), health.LogitStd, deadEpochs, deadEpochsBeforeAbort)
 				if deadEpochs >= deadEpochsBeforeAbort && !networkDead {
 					networkDead = true
 					stop()
@@ -566,6 +573,7 @@ func run(args []string) error {
 				EpochDurationSeconds: epochDurationTotal,
 				Epochs:               epochsCount,
 				TaskEpisodes:         snapshotTaskEpisodeCounts(),
+				ChainTruncationStage: snapshotChainTruncationStageCounts(),
 			}); err != nil {
 				log.Printf("  epoch %d: persisting lifetime-metrics state for dashboard restart-survival: %v", stats.Epoch, err)
 			}
@@ -678,6 +686,7 @@ func run(args []string) error {
 		metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
 		metricEpochsTotal.Add(float64(epochsCount))
 		seedTaskEpisodeCounts(state.TaskEpisodes)
+		seedChainTruncationStageCounts(state.ChainTruncationStage)
 	}
 
 	rngSource = rand.NewPCG(uint64(time.Now().UnixNano()), 0)
@@ -688,6 +697,7 @@ func run(args []string) error {
 	}
 	rng := rand.New(rngSource)
 
+	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
 	for round := startRound; f.maxRounds == 0 || round <= f.maxRounds; round++ {
 		if err := ctx.Err(); err != nil {
 			log.Printf("stopping before round %d: %v", round, err)
@@ -764,6 +774,7 @@ func run(args []string) error {
 			EpochDurationSeconds: epochDurationTotal,
 			Epochs:               epochsCount,
 			TaskEpisodes:         snapshotTaskEpisodeCounts(),
+			ChainTruncationStage: snapshotChainTruncationStageCounts(),
 		}); err != nil {
 			log.Printf("round %d: persisting lifetime-metrics state for dashboard restart-survival: %v", round, err)
 		}
@@ -798,6 +809,8 @@ func run(args []string) error {
 		log.Printf("round %d (%s): teacher=%.3f student=%.3f studentWon=%v generation=%d (n=%d/side, std teacher=%.2f student=%.2f, paired diff=%+.3f ± %.3f)",
 			round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon, rec.Generation,
 			result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr)
+		rotLog.maybeRotate(round, roundLogSummary(round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon,
+			rec.Generation, result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr, wonCount, lostCount))
 
 		// The round is over, so its recovery checkpoints describe a student
 		// that is now either the new teacher (saved above) or discarded. Left
@@ -1394,10 +1407,10 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 	}
 	log.Printf("starting from generation %d (provenance=%s, recurrent)", rec.Generation, rec.Provenance)
 	exporter.setRecurrentTeacher(teacherParams, rec)
-	startHealth := measureNetworkHealth(teacherParams.Trunk)
+	startHealth := nethealth.Measure(teacherParams.Trunk)
 	recordNetworkHealth(startHealth)
-	log.Printf("policy network health: %s active, logit std %.3f", formatLayerActive(startHealth.LayerActive), startHealth.LogitStd)
-	if startHealth.dead() {
+	log.Printf("policy network health: %s active, logit std %.3f", nethealth.FormatLayerActive(startHealth.LayerActive), startHealth.LogitStd)
+	if startHealth.Dead() {
 		return fmt.Errorf("generation %d: %w; start from a fresh network instead (move the checkpoint directory aside)", rec.Generation, errNetworkDead)
 	}
 	metricGeneration.Set(float64(rec.Generation))
@@ -1490,11 +1503,11 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			}
 			metricBestReturnAllTime.Set(float64(progress.BestReturn))
 			log.Printf("  epoch %d: average return %.3f, samples %d", stats.Epoch, stats.AverageReturn, stats.SampleCount)
-			health := measureNetworkHealth(params.Trunk)
+			health := nethealth.Measure(params.Trunk)
 			recordNetworkHealth(health)
-			if health.dead() {
+			if health.Dead() {
 				deadEpochs++
-				log.Printf("  WARNING: policy network looks dead (%s active, logit std %.4f), %d of %d epochs before aborting", formatLayerActive(health.LayerActive), health.LogitStd, deadEpochs, deadEpochsBeforeAbort)
+				log.Printf("  WARNING: policy network looks dead (%s active, logit std %.4f), %d of %d epochs before aborting", nethealth.FormatLayerActive(health.LayerActive), health.LogitStd, deadEpochs, deadEpochsBeforeAbort)
 				if deadEpochs >= deadEpochsBeforeAbort && !networkDead {
 					networkDead = true
 					stop()
@@ -1519,6 +1532,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				EpochDurationSeconds: epochDurationTotal,
 				Epochs:               epochsCount,
 				TaskEpisodes:         snapshotTaskEpisodeCounts(),
+				ChainTruncationStage: snapshotChainTruncationStageCounts(),
 			}); err != nil {
 				log.Printf("  epoch %d: persisting recurrent lifetime-metrics state: %v", stats.Epoch, err)
 			}
@@ -1571,6 +1585,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
 		metricEpochsTotal.Add(float64(epochsCount))
 		seedTaskEpisodeCounts(state.TaskEpisodes)
+		seedChainTruncationStageCounts(state.ChainTruncationStage)
 	}
 	cfg.OnOptimizerState = func(stats ppo.EpochStats, params *actorcritic.RecurrentParams, optimizer actorcritic.AdamState) {
 		optimizerCopy := optimizer
@@ -1607,6 +1622,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		})
 	}
 
+	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
 	for round := startRound; f.maxRounds == 0 || round <= f.maxRounds; round++ {
 		if err := ctx.Err(); err != nil {
 			log.Printf("stopping before round %d: %v", round, err)
@@ -1659,6 +1675,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			EpochDurationSeconds: epochDurationTotal,
 			Epochs:               epochsCount,
 			TaskEpisodes:         snapshotTaskEpisodeCounts(),
+			ChainTruncationStage: snapshotChainTruncationStageCounts(),
 		}); err != nil {
 			log.Printf("recurrent round %d: persisting lifetime-metrics state: %v", round, err)
 		}
@@ -1694,6 +1711,8 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		log.Printf("round %d (%s): teacher=%.3f student=%.3f studentWon=%v generation=%d (n=%d/side, std teacher=%.2f student=%.2f, paired diff=%+.3f ± %.3f)",
 			round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon, rec.Generation,
 			result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr)
+		rotLog.maybeRotate(round, roundLogSummary(round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon,
+			rec.Generation, result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr, wonCount, lostCount))
 		clearInterimCheckpoints(interimDir)
 		madeEpochProgress = false
 	}
