@@ -401,6 +401,15 @@ var (
 		Name: "rsi_curriculum_task_weight",
 		Help: "The task-selection weight currently in effect for a task kind, including any Prioritized Level Replay adjustment on top of curriculum.json's own static value (see rsi_episodes_total for the outcome mix driving that adjustment).",
 	}, []string{"task"})
+
+	// metricCurriculumChainSearchRadius is docs/plans/26 Phase 2's own
+	// observability requirement: adjustChainSearchRadius's current value,
+	// so an automatic bump is as visible as the 2026-11-17 manual one
+	// would have been from reading curriculum.json's own git history.
+	metricCurriculumChainSearchRadius = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "rsi_curriculum_chain_search_radius",
+		Help: "curriculum.Pool.ChainSearchRadius's current value, including any automatic Phase 2 (docs/plans/26) growth above curriculum.json's own static value.",
+	})
 )
 
 // setCurriculumTaskWeightMetrics publishes weights (whatever

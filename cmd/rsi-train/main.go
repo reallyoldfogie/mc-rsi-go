@@ -715,11 +715,18 @@ func run(args []string) error {
 	// comment). lastOutcomeSnapshot/lastOutcomeDelta track just enough
 	// state to isolate each round's own outcome mix from the lifetime
 	// totals taskOutcomeCounts actually accumulates.
+	// docs/plans/26 Phase 2: lastStageSnapshot/lastStageDelta are
+	// adjustChainSearchRadius's own per-round delta, the same technique
+	// as lastOutcomeSnapshot/lastOutcomeDelta but over
+	// chainTruncationStageCounts instead of taskOutcomeCounts -
+	// taskOutcomeDelta's diff logic is generic enough to reuse as-is.
 	var baseTaskWeights map[string]float64
 	var lastOutcomeSnapshot, lastOutcomeDelta map[string]map[string]int
+	var lastStageSnapshot, lastStageDelta map[string]map[string]int
 	if curriculumPool != nil {
 		baseTaskWeights = copyTaskWeights(curriculumPool.TaskWeights)
 		lastOutcomeSnapshot = snapshotTaskOutcomeCounts()
+		lastStageSnapshot = snapshotChainTruncationStageCounts()
 	}
 
 	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
@@ -732,6 +739,8 @@ func run(args []string) error {
 		if curriculumPool != nil {
 			curriculumPool.TaskWeights = plrChainWeights(baseTaskWeights, lastOutcomeDelta)
 			setCurriculumTaskWeightMetrics(curriculumPool.TaskWeights)
+			curriculumPool.ChainSearchRadius = adjustChainSearchRadius(curriculumPool.ChainSearchRadius, lastStageDelta["chain_mine"])
+			metricCurriculumChainSearchRadius.Set(float64(curriculumPool.ChainSearchRadius))
 		}
 
 		if n, ok := envCountReq.take(); ok {
@@ -788,6 +797,9 @@ func run(args []string) error {
 			newSnapshot := snapshotTaskOutcomeCounts()
 			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
 			lastOutcomeSnapshot = newSnapshot
+			newStageSnapshot := snapshotChainTruncationStageCounts()
+			lastStageDelta = taskOutcomeDelta(lastStageSnapshot, newStageSnapshot)
+			lastStageSnapshot = newStageSnapshot
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -1672,11 +1684,18 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 	// docs/plans/26 Phase 1 (Prioritized Level Replay): see run()'s own
 	// identical setup for baseTaskWeights/lastOutcomeSnapshot/
 	// lastOutcomeDelta's purpose.
+	// docs/plans/26 Phase 2: lastStageSnapshot/lastStageDelta are
+	// adjustChainSearchRadius's own per-round delta, the same technique
+	// as lastOutcomeSnapshot/lastOutcomeDelta but over
+	// chainTruncationStageCounts instead of taskOutcomeCounts -
+	// taskOutcomeDelta's diff logic is generic enough to reuse as-is.
 	var baseTaskWeights map[string]float64
 	var lastOutcomeSnapshot, lastOutcomeDelta map[string]map[string]int
+	var lastStageSnapshot, lastStageDelta map[string]map[string]int
 	if curriculumPool != nil {
 		baseTaskWeights = copyTaskWeights(curriculumPool.TaskWeights)
 		lastOutcomeSnapshot = snapshotTaskOutcomeCounts()
+		lastStageSnapshot = snapshotChainTruncationStageCounts()
 	}
 
 	rotLog := newRotatingProcessLog(f.logFile, f.logMaxSizeMB, f.logMaxBackups)
@@ -1689,6 +1708,8 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		if curriculumPool != nil {
 			curriculumPool.TaskWeights = plrChainWeights(baseTaskWeights, lastOutcomeDelta)
 			setCurriculumTaskWeightMetrics(curriculumPool.TaskWeights)
+			curriculumPool.ChainSearchRadius = adjustChainSearchRadius(curriculumPool.ChainSearchRadius, lastStageDelta["chain_mine"])
+			metricCurriculumChainSearchRadius.Set(float64(curriculumPool.ChainSearchRadius))
 		}
 
 		if n, ok := envCountReq.take(); ok {
@@ -1721,6 +1742,9 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			newSnapshot := snapshotTaskOutcomeCounts()
 			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
 			lastOutcomeSnapshot = newSnapshot
+			newStageSnapshot := snapshotChainTruncationStageCounts()
+			lastStageDelta = taskOutcomeDelta(lastStageSnapshot, newStageSnapshot)
+			lastStageSnapshot = newStageSnapshot
 		}
 		if err != nil {
 			if ctx.Err() != nil {

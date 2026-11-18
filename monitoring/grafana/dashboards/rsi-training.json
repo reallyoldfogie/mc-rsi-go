@@ -2029,7 +2029,7 @@
     },
     {
       "type": "row",
-      "title": "Curriculum reweighting (docs/plans/26 Phase 1: Prioritized Level Replay)",
+      "title": "Curriculum reweighting (docs/plans/26 Phase 1: PLR, Phase 2: parameter auto-tuning)",
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -2074,6 +2074,43 @@
         "legend": {
           "displayMode": "table",
           "placement": "right"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "chain_search_radius (curriculum.json base, auto-grown by Phase 2)",
+      "description": "rsi_curriculum_chain_search_radius \u2014 curriculum.Pool.ChainSearchRadius's current value, including any automatic growth (adjustChainSearchRadius, cmd/rsi-train/taskcoevo.go): +2 per round, capped at 20, whenever a round's chain_mine truncations are at least half stuck at the goal_crafted stage (rsi_chain_truncation_stage_total) with at least 5 truncated samples. Mirrors the 2026-11-17 manual bump (8 -> 12) this was built to automate. Unlike task weights, this never resets to the curriculum.json floor - each bump is permanent, so a flat line above the configured value is expected and fine. Added 2026-11-18.",
+      "id": 125,
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 259
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_curriculum_chain_search_radius",
+          "legendFormat": "chain_search_radius",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter"
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
         }
       }
     }
