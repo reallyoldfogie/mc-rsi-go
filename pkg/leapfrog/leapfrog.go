@@ -286,6 +286,26 @@ type Config[P RecurrentOrNot] struct {
 	ResumeStudent           P
 	ResumeStudentStartEpoch int
 	ResumeOptimizerState    *actorcritic.AdamState
+	// OnOptimizerRestoreFailed, if set, is called instead of failing the
+	// whole Round when ResumeOptimizerState is set but the trainer rejects
+	// it (e.g. a saved moment vector's length no longer matches the
+	// resumed params' shape). trainStudent then continues with the fresh
+	// optimizer seams.NewTrainer already constructed, exactly as if
+	// ResumeOptimizerState had been nil - losing only Adam's momentum
+	// history, never the resumed weights themselves (ResumeStudent is
+	// unaffected). nil (the default) also continues this way, silently;
+	// this hook exists only so a caller can log/count the degradation.
+	// Found live 2026-11-18: a Student-training params snapshot handed to
+	// OnEpoch is trainer.Params()'s own live, still-mutating pointer (by
+	// design - see its own doc comment), so a shutdown's final save can
+	// capture params reflecting a further-run, partially-trained next
+	// epoch while the separately-frozen OnOptimizerState snapshot still
+	// reflects the last *completed* epoch only - a real, if narrow,
+	// window for the two saved files to disagree. Treating that
+	// disagreement as fatal turned one bad optimizer file into a
+	// permanent crash loop, when a fresh optimizer is a safe, self-healing
+	// fallback.
+	OnOptimizerRestoreFailed func(err error)
 
 	// OnRolloutCollected, if set, is called once for every freshly
 	// collected trajectory within an epoch - well before that epoch's own
@@ -476,7 +496,9 @@ func trainStudent[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, 
 	if cfg.ResumeOptimizerState != nil {
 		if restorer, ok := trainer.(optimizerStateTrainer); ok {
 			if err := restorer.RestoreOptimizerState(*cfg.ResumeOptimizerState); err != nil {
-				return zero, fmt.Errorf("restoring optimizer state: %w", err)
+				if cfg.OnOptimizerRestoreFailed != nil {
+					cfg.OnOptimizerRestoreFailed(fmt.Errorf("restoring optimizer state: %w", err))
+				}
 			}
 		}
 	}

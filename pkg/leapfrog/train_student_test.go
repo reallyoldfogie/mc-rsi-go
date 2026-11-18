@@ -39,3 +39,38 @@ func TestTrainStudentExposesTrainingWithoutEvaluation(t *testing.T) {
 	require.NotNil(t, student)
 	require.Equal(t, params.InputSize(), student.InputSize())
 }
+
+// TestTrainStudentSurvivesAnIncompatibleResumeOptimizerState guards against
+// a regression to the old behavior (found live 2026-11-18, docs/plans/26):
+// a ResumeOptimizerState that no longer matches the resumed params' shape
+// used to abort training entirely with a hard error, turning one stale
+// optimizer-state file into a permanent crash loop on every resume attempt.
+// It must instead be reported through OnOptimizerRestoreFailed and
+// training must still complete, continuing with a fresh optimizer - the
+// resumed weights (ResumeStudent, not exercised directly by this test but
+// by the same fallback path) are never affected by this failure.
+func TestTrainStudentSurvivesAnIncompatibleResumeOptimizerState(t *testing.T) {
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	settings := config.Default()
+	settings.HiddenSize = 4
+	settings.RolloutSize = 1
+	settings.EpisodeLen = 1
+	settings.MinibatchSize = 1
+	settings.PPOEpochs = 1
+	settings.Workers = 1
+	badState := &actorcritic.AdamState{
+		StepCount: 1,
+		Moment1:   [][]float32{{1, 2, 3}},
+		Moment2:   [][]float32{{1, 2, 3}},
+	}
+	var gotErr error
+	cfg := Config[*actorcritic.Params]{
+		Trainer: settings, EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1,
+		ResumeOptimizerState:     badState,
+		OnOptimizerRestoreFailed: func(err error) { gotErr = err },
+	}
+	student, err := TrainStudent(context.Background(), []rl.Environment{trainStudentTestEnv{}}, params, cfg, PlainSeams)
+	require.NoError(t, err, "an incompatible ResumeOptimizerState must not fail the whole round")
+	require.NotNil(t, student)
+	require.Error(t, gotErr, "OnOptimizerRestoreFailed must still be told about the rejected state")
+}

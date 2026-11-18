@@ -532,10 +532,19 @@ func run(args []string) error {
 		MinWinMargin:         float32(f.minWinMargin),
 		EvalGreedy:           f.evalGreedy,
 		ResumeOptimizerState: nil,
-		OnBeforeEvaluation:   markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected))),
+		OnOptimizerRestoreFailed: func(err error) {
+			log.Printf("  resuming optimizer state: %v; continuing with a fresh optimizer (resumed weights are unaffected)", err)
+		},
+		OnBeforeEvaluation: markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected))),
 		OnEpoch: func(stats ppo.EpochStats, params *actorcritic.Params) {
 			madeEpochProgress = true
-			latestParams = params
+			// Snapshot, not the live pointer: params keeps mutating in
+			// place as training continues past this epoch (see
+			// leapfrog.Config.OnOptimizerRestoreFailed's doc comment), and
+			// latestParams is what a shutdown's final save writes out -
+			// without this it could silently save further, uncheckpointed
+			// training beyond what progress/the optimizer state agree on.
+			latestParams = params.Snapshot()
 			exporter.setStudent(params, environmentID, progress, rec.Generation)
 			progress.Epoch = stats.Epoch
 			progress.TotalUpdates += stats.UpdateCount
@@ -1482,6 +1491,9 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		ResumeStudent:           resumeParams,
 		ResumeStudentStartEpoch: startEpoch,
 		ResumeRollouts:          resumeRollouts,
+		OnOptimizerRestoreFailed: func(err error) {
+			log.Printf("  resuming optimizer state: %v; continuing with a fresh optimizer (resumed weights are unaffected)", err)
+		},
 		OnRolloutCollected: func(epoch, index int, rollout *ppo.RecurrentRollout) {
 			if err := saveEpochRollout(epochRolloutsDir, rec.Generation, epoch, index, rollout); err != nil {
 				log.Printf("  epoch %d: persisting rollout %d for crash recovery: %v", epoch, index, err)
@@ -1490,7 +1502,13 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		OnBeforeEvaluation: markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected))),
 		OnEpoch: func(stats ppo.EpochStats, params *actorcritic.RecurrentParams) {
 			madeEpochProgress = true
-			latestParams = params
+			// Snapshot, not the live pointer: params keeps mutating in
+			// place as training continues past this epoch (see
+			// leapfrog.Config.OnOptimizerRestoreFailed's doc comment), and
+			// latestParams is what a shutdown's final save writes out -
+			// without this it could silently save further, uncheckpointed
+			// training beyond what progress/the optimizer state agree on.
+			latestParams = params.Snapshot()
 			// This epoch is done; its own partial-rollout cache (if any
 			// trajectory ever got persisted for it) is now fully
 			// subsumed by this epoch's own interim checkpoint below.
