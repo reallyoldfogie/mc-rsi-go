@@ -1,9 +1,15 @@
 package main
 
 import (
+	"math/rand/v2"
 	"testing"
 
+	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/archive"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
 
 func TestFamilySuccessRateSeparatesGatherFromOtherTasks(t *testing.T) {
@@ -39,4 +45,41 @@ func TestArchiveCellIDIsStableAndDiscriminatesGatherCompetence(t *testing.T) {
 	idB := archiveCellID(strongGather)
 	assert.Equal(t, idA, idB, "the same outcome data must always produce the same cell ID")
 	assert.NotEqual(t, idA, archiveCellID(weakGather), "a very different gather success rate must land in a different cell")
+}
+
+func TestArchiveStudentIfBetterSavesAnEmptyCellUnconditionally(t *testing.T) {
+	dir := t.TempDir()
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
+	outcomes := map[string]map[string]int{"goto": {"success": 10}}
+
+	archiveStudentIfBetter(dir, params, outcomes, "mc:test-v1", 5, 10, lineage.PlainCodec)
+
+	id := archiveCellID(outcomes)
+	cell, ok, err := archive.LoadRecord(dir, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, float32(10), cell.Metadata.BestReturn)
+}
+
+func TestArchiveStudentIfBetterOverwritesOnlyWhenStrictlyBetter(t *testing.T) {
+	dir := t.TempDir()
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
+	outcomes := map[string]map[string]int{"goto": {"success": 10}}
+	id := archiveCellID(outcomes)
+
+	archiveStudentIfBetter(dir, params, outcomes, "mc:test-v1", 1, 50, lineage.PlainCodec)
+
+	// A worse reward must not overwrite the existing, better cell.
+	archiveStudentIfBetter(dir, params, outcomes, "mc:test-v1", 2, 10, lineage.PlainCodec)
+	cell, ok, err := archive.LoadRecord(dir, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, float32(50), cell.Metadata.BestReturn, "a lower reward must never overwrite a higher-scoring cell")
+
+	// A better reward must overwrite it.
+	archiveStudentIfBetter(dir, params, outcomes, "mc:test-v1", 3, 99, lineage.PlainCodec)
+	cell, ok, err = archive.LoadRecord(dir, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, float32(99), cell.Metadata.BestReturn)
 }

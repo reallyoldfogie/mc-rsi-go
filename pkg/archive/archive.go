@@ -173,6 +173,44 @@ func LoadRecord(dir, id string) (Cell, bool, error) {
 	return cell, true, nil
 }
 
+// List returns every cell record currently saved under dir/archive, in
+// directory order (not sorted, not stable across runs) - for a caller
+// that wants to sample one, e.g. docs/plans/26 Phase 4b's own
+// exploreArchive. An archive directory that doesn't exist yet (no cell
+// has ever been saved) is not an error: it returns a nil slice.
+func List(dir string) ([]Cell, error) {
+	entries, err := os.ReadDir(cellDir(dir))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var cells []Cell
+	for _, entry := range entries {
+		name := entry.Name()
+		// Record files are exactly "cell-<id>.json"; a params file is
+		// "cell-<id>-params.json" or "cell-<id><suffix>-params.json"
+		// (codec.Suffix, e.g. "-recurrent") and a temp file from an
+		// in-progress Save is "cell-<id>.json.tmp-<random>" - neither
+		// ends in exactly ".json", and a params file additionally always
+		// contains "-params", so both are excluded by this pair of checks
+		// without needing to parse the ID back out of the name.
+		if entry.IsDir() || !strings.HasPrefix(name, "cell-") || !strings.HasSuffix(name, ".json") || strings.Contains(name, "-params") {
+			continue
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(name, "cell-"), ".json")
+		cell, ok, err := LoadRecord(dir, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			cells = append(cells, cell)
+		}
+	}
+	return cells, nil
+}
+
 // Load reads back a cell's checkpoint and record, or ok=false if that
 // cell has never been saved under dir.
 func Load[P any](dir, id, environmentID string, codec lineage.Codec[P]) (P, Cell, bool, error) {

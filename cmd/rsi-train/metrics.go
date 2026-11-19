@@ -422,6 +422,17 @@ var (
 		Name: "rsi_archive_cell_best_return",
 		Help: "The best eval reward recorded so far for a MAP-Elites archive cell (docs/plans/26 Phase 4), by cell ID.",
 	}, []string{"cell"})
+
+	// metricArchiveExploreRoundsTotal is docs/plans/26 Phase 4b's own
+	// observability - deliberately separate from rsi_rounds_total,
+	// since an exploreArchive round trains against a sampled archive
+	// cell, not the main teacher/student lineage, and must never be
+	// confused with (or inflate/deflate) that lineage's own win/loss
+	// record.
+	metricArchiveExploreRoundsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "rsi_archive_explore_rounds_total",
+		Help: "Completed Phase 4b archive-exploration rounds (trained against a sampled archive cell, not the main lineage), by outcome.",
+	}, []string{"outcome"})
 )
 
 // setCurriculumTaskWeightMetrics publishes weights (whatever

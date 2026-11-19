@@ -2171,6 +2171,38 @@
           ]
         }
       }
+    },
+    {
+      "type": "stat",
+      "title": "Archive-exploration rounds (docs/plans/26 Phase 4b)",
+      "description": "rsi_archive_explore_rounds_total{outcome} \u2014 rounds trained against a sampled MAP-Elites archive cell (exploreArchive, cmd/rsi-train/archive_explore.go) instead of the main teacher/student lineage. Disabled (0 rounds, 0 panel) unless -archive-explore-every-rounds > 0 is set. Separate from rsi_rounds_total by design: a win here only refreshes the archive, it never advances the main generation counter. Added 2026-11-18.",
+      "id": 128,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 277
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_archive_explore_rounds_total",
+          "legendFormat": "{{outcome}}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name"
+      }
     }
   ],
   "templating": {

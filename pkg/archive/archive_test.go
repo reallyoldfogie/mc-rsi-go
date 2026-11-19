@@ -88,6 +88,28 @@ func TestArchiveSaveOverwritesAnExistingCell(t *testing.T) {
 	assert.Equal(t, float32(99), loadedCell.Metadata.BestReturn)
 }
 
+func TestListReturnsNilForAnArchiveThatHasNeverBeenWrittenTo(t *testing.T) {
+	cells, err := List(t.TempDir())
+	require.NoError(t, err)
+	assert.Nil(t, cells)
+}
+
+func TestListReturnsEveryCellAndOnlyCells(t *testing.T) {
+	dir := t.TempDir()
+	rng := rand.New(rand.NewPCG(1, 2))
+	params := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	require.NoError(t, Save(dir, params, Cell{ID: "gather=0,other=0", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
+	require.NoError(t, Save(dir, params, Cell{ID: "gather=1,other=0", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
+
+	cells, err := List(dir)
+	require.NoError(t, err)
+	ids := make([]string, len(cells))
+	for i, c := range cells {
+		ids[i] = c.ID
+	}
+	assert.ElementsMatch(t, []string{"gather=0,other=0", "gather=1,other=0"}, ids)
+}
+
 func TestArchiveSaveRejectsAnEmptyCellID(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
