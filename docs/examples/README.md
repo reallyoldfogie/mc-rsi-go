@@ -1,3 +1,40 @@
+# cmd/rsi-train: PBT candidates + MAP-Elites archive (docs/plans/26)
+
+```bash
+go run ./cmd/rsi-train -run-config docs/examples/rsi-train-run-config-sample.json
+```
+
+`rsi-train-run-config-sample.json` is a `-run-config` file (`docs/plans/22-run-config-file.md`) -
+a flat JSON object of `{"flag-name": value}` pairs, one key per `cmd/rsi-train` flag with its
+leading `-` dropped. **Every flag `cmd/rsi-train` registers works this way automatically** -
+there's no separate config schema to keep in sync; `parseFlags` applies each key via the same
+`flag.FlagSet` a command-line argument would use (`fs.Lookup`/`fs.Set`), so a key is only rejected
+if it doesn't name a real flag. A key starting with `_` (several in the sample) is a documentation
+comment, same convention as `curriculum.json`'s own `_comment` keys - JSON has no native comment
+syntax.
+
+The sample demonstrates the three flags this session's work added for using the MAP-Elites
+archive and PBT-style parallel candidates together (`docs/plans/26`, Phases 3/4b/4c):
+
+- **`student-candidates`** (Phase 3): train N Student candidates per round instead of one, each
+  against its own slice of `-parallel-envs`, promoting whichever beats the Teacher by the
+  largest margin. `1` (the default) is today's unchanged single-candidate behavior.
+- **`seed-candidates-from-archive`** (Phase 4c): with `student-candidates > 1`, seed candidates
+  1..N-1 from sampled archive cells instead of always cloning the Teacher - candidate 0 always
+  still clones the Teacher regardless, so this only ever adds diversity, never removes the
+  baseline. `false` (the default) seeds every candidate from the Teacher.
+- **`archive-explore-every-rounds`** (Phase 4b/4c): every Nth round, train one extra round
+  against a sampled archive cell; if that winner also beats the real Teacher (a cross-check, no
+  extra training), it's promoted into the main lineage and the Teacher it displaced is archived
+  in turn. `0` (the default) disables this.
+
+All three default to today's exact pre-`docs/plans/26` behavior, so adding this file's keys (or
+leaving any of them out) only ever opts further into these features, never changes anything by
+surprise. Requires a real Minecraft server reachable at
+`rsi-train-mc-agent-config-sample.json`'s `connection`/`rcon` addresses (adjust those for your own
+server, same as the combat samples below) - `checkpoint-dir`/`metrics-addr` point at a scratch
+location by default, safe to run without touching any other checkpoint directory on disk.
+
 # Combat training/competition sample configs
 
 Two-phase flow: **train** (self-play, produces frozen checkpoints) then

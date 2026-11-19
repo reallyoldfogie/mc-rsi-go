@@ -176,6 +176,21 @@ func TestParseFlagsRunConfigFileAloneIsEnoughWhenCommandLineOmitsEverythingElse(
 	assert.Equal(t, "/tmp/ckpt-from-file", f.checkpointDir)
 }
 
+// TestParseFlagsAcceptsTheArchiveAndPBTSampleRunConfig loads the actual
+// docs/examples/rsi-train-run-config-sample.json shipped for users -
+// if a future flag rename/removal breaks it, this fails here instead of
+// silently leaving stale, copy-pasted-but-broken documentation.
+func TestParseFlagsAcceptsTheArchiveAndPBTSampleRunConfig(t *testing.T) {
+	f, err := parseFlags([]string{"-run-config", "../../docs/examples/rsi-train-run-config-sample.json"})
+	require.NoError(t, err)
+	assert.Equal(t, "./checkpoints/rsi-train-sample", f.checkpointDir)
+	assert.Equal(t, "docs/examples/rsi-train-mc-agent-config-sample.json", f.mcAgentConfigPath)
+	assert.Equal(t, 4, f.parallelEnvs)
+	assert.Equal(t, 2, f.studentCandidates)
+	assert.True(t, f.seedCandidatesFromArchive)
+	assert.Equal(t, 5, f.archiveExploreEveryRounds)
+}
+
 func TestParseFlagsRejectsAnUnknownKeyInRunConfigFile(t *testing.T) {
 	runConfigPath := writeRunConfig(t, `{"checkpoint-dir": "/tmp/ckpt", "mc-agent-config": "/tmp/c.json", "eval-epsiodes": 10}`)
 

@@ -1,0 +1,17 @@
+{
+  "connection": {
+    "address": "127.0.0.1:25565",
+    "name": "RSITrainerDemo",
+    "offline": true,
+    "version": ""
+  },
+  "rcon": {
+    "address": "127.0.0.1:25575",
+    "password": "CHANGE_ME"
+  },
+  "env": {
+    "target_offset": [5, 0, 0],
+    "arrival_threshold": 1.5,
+    "step_timeout_seconds": 30
+  }
+}

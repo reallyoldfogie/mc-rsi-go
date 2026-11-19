@@ -1,0 +1,21 @@
+{
+  "_comment": "Sample -run-config file for cmd/rsi-train (docs/plans/22-run-config-file.md). Every key here is a real flag's name with its leading '-' dropped - there is no separate config schema: any flag parseFlags registers on its flag.FlagSet is automatically usable this way, via fs.Lookup/fs.Set. A key starting with '_' (like this one) is a documentation-only comment, same convention as curriculum.json. Run with: go run ./cmd/rsi-train -run-config docs/examples/rsi-train-run-config-sample.json",
+
+  "checkpoint-dir": "./checkpoints/rsi-train-sample",
+  "mc-agent-config": "docs/examples/rsi-train-mc-agent-config-sample.json",
+
+  "_comment_baseline": "A small, fast-iterating baseline - not a production recipe (see runs/*/run-flags.json for this project's actual live-run settings). parallel-envs must be >= student-candidates below, since each candidate needs at least one env to train against.",
+  "parallel-envs": 4,
+  "epochs-per-generation": 10,
+  "eval-episodes": 3,
+  "metrics-addr": ":9401",
+
+  "_comment_student_candidates": "docs/plans/26 Phase 3: train 2 Student candidates per round (each gets 2 of the 4 parallel-envs above), promoting whichever beats the Teacher by the largest margin. 1 (the default, omit this key) is today's exact single-candidate behavior - no splitting, no extra evaluation passes.",
+  "student-candidates": 2,
+
+  "_comment_seed_candidates_from_archive": "docs/plans/26 Phase 4c (Option 2): candidate 0 always still clones the main Teacher; candidates 1..N-1 clone a sampled MAP-Elites archive cell instead, once the archive has at least one cell (empty archive = silently falls back to cloning the Teacher, same as leaving this false). false (the default, omit this key) clones every candidate from the Teacher, today's Phase 3 behavior.",
+  "seed-candidates-from-archive": true,
+
+  "_comment_archive_explore_every_rounds": "docs/plans/26 Phase 4b/c (Option 3): every 5th round, train one extra round against a uniformly sampled archive cell. If that winner also beats the real main Teacher under the same -win-z-score gate (a cross-check, no extra training), it's promoted into the main lineage exactly like a normal round's own win, and the Teacher it displaced is archived in turn so it isn't lost. Otherwise the result only refreshes the archive. Roughly doubles the wall-clock cost of every 5th round. 0 (the default, omit this key) disables this entirely, and it's also a no-op until the archive holds at least one cell either way.",
+  "archive-explore-every-rounds": 5
+}
