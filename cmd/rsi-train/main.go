@@ -491,7 +491,7 @@ func run(args []string) error {
 	metricRewardTimePenalty.Set(effectiveTimePenalty(f.timePenalty))
 	metricCurrentRound.Set(0)
 	metricCurrentEpoch.Set(-1)
-	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize))
+	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
 	metricEpochsPerGeneration.Set(float64(f.epochsPerGeneration))
 	metricEpochTrajectoriesStarted.Set(0)
 	progress := rec.Metadata
@@ -1518,7 +1518,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 	metricRewardTimePenalty.Set(effectiveTimePenalty(f.timePenalty))
 	metricCurrentRound.Set(0)
 	metricCurrentEpoch.Set(-1)
-	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize))
+	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
 	metricEpochsPerGeneration.Set(float64(f.epochsPerGeneration))
 	metricEpochTrajectoriesStarted.Set(0)
 	progress := rec.Metadata

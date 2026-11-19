@@ -101,12 +101,12 @@ var (
 
 	metricCurrentEpoch = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "rsi_current_epoch",
-		Help: "The Student-training epoch currently in progress within rsi_current_round (0-indexed). Reset to -1 at the start of each round, before its first epoch completes.",
+		Help: "The Student-training epoch currently in progress within rsi_current_round (0-indexed). Reset to -1 at the start of each round, before its first epoch completes. With -student-candidates > 1, this tracks candidate 0 (always the Teacher-cloned one) only - see pkg/leapfrog's trainCandidates for why the other candidates don't report here.",
 	})
 
 	metricEpochRolloutSize = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "rsi_epoch_rollout_size",
-		Help: "Target trajectory count for the epoch currently in progress (cRL-go's config.Settings.RolloutSize) - the denominator for rsi_epoch_trajectories_started / rsi_epoch_rollout_size as an in-progress-epoch completion percentage. Set once at startup; doesn't change mid-run.",
+		Help: "Target trajectory count for the epoch currently in progress (cRL-go's config.Settings.RolloutSize, times -student-candidates when > 1 - see rsi_epoch_trajectories_started's own help for why) - the denominator for rsi_epoch_trajectories_started / rsi_epoch_rollout_size as an in-progress-epoch completion percentage. Set once at startup; doesn't change mid-run.",
 	})
 
 	metricEpochsPerGeneration = promauto.NewGauge(prometheus.GaugeOpts{
@@ -116,7 +116,7 @@ var (
 
 	metricEpochTrajectoriesStarted = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "rsi_epoch_trajectories_started",
-		Help: "Trajectories (episodes) started so far toward the current epoch's rsi_epoch_rollout_size target. Reset to 0 whenever rsi_current_epoch advances to a new epoch - there is no mid-epoch callback in cRL-go to hook directly, so this is inferred from instrumentedEnvironment.Reset, which already fires once per trajectory in real time regardless of which cRL-go collection function is driving it.",
+		Help: "Trajectories (episodes) started so far toward the current epoch's rsi_epoch_rollout_size target. Reset to 0 whenever rsi_current_epoch advances to a new epoch - there is no mid-epoch callback in cRL-go to hook directly, so this is inferred from instrumentedEnvironment.Reset, which already fires once per trajectory in real time regardless of which cRL-go collection function is driving it. With -student-candidates > 1, every candidate's own envs increment this same process-wide gauge concurrently (instrumentedEnvironment wraps every env up front, before pkg/leapfrog splits them across candidates), so it reflects the whole candidate pool's combined progress, not any one candidate's - rsi_epoch_rollout_size is scaled by -student-candidates to match.",
 	})
 
 	// Buckets are scaled for one epoch (rsi_epoch_rollout_size trajectories

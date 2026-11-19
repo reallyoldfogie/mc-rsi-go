@@ -3,6 +3,7 @@ package leapfrog
 import (
 	"context"
 	"math/rand/v2"
+	"sync/atomic"
 	"testing"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
@@ -403,6 +404,33 @@ func TestRoundWithOneCandidateMatchesTheDefaultPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, isNaN32(result.TeacherReward))
 	assert.False(t, isNaN32(result.StudentReward))
+}
+
+// TestTrainCandidatesOnlyCandidateZeroCallsSharedHooks guards the
+// 2026-11-19 live fix (see trainCandidates' own doc comment):
+// cfg.OnEpoch is a caller's own single-lineage bookkeeping (progress,
+// checkpoint writes, dead-network health), never meant to be called
+// once per candidate per epoch - that would mean every candidate's
+// goroutine mutates the caller's shared state concurrently, racing on
+// it. With StudentCandidates candidates and EpochsPerGeneration
+// epochs, OnEpoch must still fire exactly EpochsPerGeneration times in
+// total (candidate 0's own epochs), not EpochsPerGeneration *
+// StudentCandidates.
+func TestTrainCandidatesOnlyCandidateZeroCallsSharedHooks(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 4)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 4
+	cfg.EpochsPerGeneration = 3
+	var onEpochCalls atomic.Int32
+	cfg.OnEpoch = func(stats ppo.EpochStats, params *actorcritic.Params) {
+		onEpochCalls.Add(1)
+	}
+	rng := rand.New(rand.NewPCG(7, 11))
+
+	_, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rng)
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(cfg.EpochsPerGeneration), onEpochCalls.Load(), "OnEpoch must fire once per epoch in total, not once per candidate per epoch")
 }
 
 func TestSplitEnvsDividesAsEvenlyAsPossible(t *testing.T) {

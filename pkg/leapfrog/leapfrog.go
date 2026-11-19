@@ -630,6 +630,28 @@ func betterCandidate[P RecurrentOrNot](a, b Result[P]) bool {
 // set - see its own doc comment). Only ever called from
 // roundWithCandidates (cfg.StudentCandidates > 1), so its own
 // concurrency/splitting is never exercised at the default.
+//
+// Only candidate 0 (always teacherParams-seeded - see CandidateSeeds'
+// own doc comment) keeps cfg's single-lineage hooks (OnEpoch,
+// OnOptimizerState, OnOptimizerRestoreFailed, OnRolloutCollected) and
+// resume fields (ResumeStudent, ResumeStudentStartEpoch,
+// ResumeOptimizerState, ResumeRollouts); every other candidate has them
+// cleared. candidateCfg is a shallow copy of cfg, so without this,
+// every candidate's goroutine would call the exact same closures and
+// race on whatever shared state a caller's OnEpoch/OnOptimizerState
+// captures - found live 2026-11-19: cmd/rsi-train's own closures mutate
+// shared progress/latestParams/deadEpochs bookkeeping and submit
+// interim-checkpoint writes to one shared interimDir, so candidates'
+// epoch completions were stomping each other's checkpoint and
+// dead-network-health state - a saved checkpoint could end up pairing
+// one candidate's params with another's optimizer state, and one
+// candidate's rough epoch could trip the whole round's dead-network
+// abort for all of them. Clearing these fields for candidates 1..N-1
+// restores single-lineage semantics: a restart's saved progress is
+// always candidate 0's own, and the other candidates simply retrain
+// from their seed after a restart instead of resuming - the same
+// already-accepted checkpoint-interval granularity tradeoff as today,
+// not corruption.
 func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacherParams P, cfg Config[P], seams Seams[P]) ([]P, error) {
 	slices := splitEnvs(envs, cfg.StudentCandidates)
 	candidates := make([]P, len(slices))
@@ -643,6 +665,17 @@ func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environmen
 		go func(i int, envSlice []rl.Environment) {
 			defer wg.Done()
 			candidateCfg := cfg
+			if i != 0 {
+				var zero P
+				candidateCfg.OnEpoch = nil
+				candidateCfg.OnOptimizerState = nil
+				candidateCfg.OnOptimizerRestoreFailed = nil
+				candidateCfg.OnRolloutCollected = nil
+				candidateCfg.ResumeRollouts = nil
+				candidateCfg.ResumeStudent = zero
+				candidateCfg.ResumeStudentStartEpoch = 0
+				candidateCfg.ResumeOptimizerState = nil
+			}
 			if len(cfg.CandidateEntropyCoef) > 0 {
 				candidateCfg.Trainer.EntropyCoef = cfg.CandidateEntropyCoef[i%len(cfg.CandidateEntropyCoef)]
 			}
