@@ -17,5 +17,8 @@
   "seed-candidates-from-archive": true,
 
   "_comment_archive_explore_every_rounds": "docs/plans/26 Phase 4b/c (Option 3): every 5th round, train one extra round against a uniformly sampled archive cell. If that winner also beats the real main Teacher under the same -win-z-score gate (a cross-check, no extra training), it's promoted into the main lineage exactly like a normal round's own win, and the Teacher it displaced is archived in turn so it isn't lost. Otherwise the result only refreshes the archive. Roughly doubles the wall-clock cost of every 5th round. 0 (the default, omit this key) disables this entirely, and it's also a no-op until the archive holds at least one cell either way.",
-  "archive-explore-every-rounds": 5
+  "archive-explore-every-rounds": 5,
+
+  "_comment_go_mem_limit": "Optional soft memory target for the Go garbage collector (runtime/debug.SetMemoryLimit) - found live 2026-11-19 useful on a host with little RAM headroom above what a run needs, since it makes the GC reclaim memory before RSS climbs as high as it naturally would between collections. Syntax is GOMEMLIMIT's own: an integer plus an optional unit (B, KiB, MiB, GiB, TiB) - decimals are rejected (use 2560MiB, not 2.5GiB). A GOMEMLIMIT environment variable set on the process always overrides this value. Omit this key to leave the runtime's own default behavior untouched.",
+  "go-mem-limit": "2560MiB"
 }

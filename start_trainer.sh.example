@@ -34,5 +34,13 @@
 
 run_dir="runs/REPLACE-WITH-YOUR-RUN-NAME"
 
+# Optional: set a soft memory target so Go's GC acts before RSS climbs
+# as high as it naturally would between collections - worth it on a host
+# with little headroom above what this run needs. Prefer -go-mem-limit
+# in run-flags.json (run-flags.json.example has the full explanation and
+# the same GOMEMLIMIT-syntax rules); only export the env var here for a
+# one-off override, since it always wins over the config value:
+# export GOMEMLIMIT=2560MiB
+
 SUPERVISE_PIDFILE=run.pid setsid nohup scripts/supervise-rsi-train.sh "$run_dir/train.log" \
   ./bin/rsi-train -run-config "$run_dir/run-flags.json" &

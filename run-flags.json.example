@@ -23,5 +23,8 @@
   "eval-episodes": 5,
 
   "_comment_checkpoint_interval": "Save an interim checkpoint every N training epochs, not just every generation; 0 disables interim checkpoints entirely.",
-  "checkpoint-interval": 10
+  "checkpoint-interval": 10,
+
+  "_comment_go_mem_limit": "Optional: a soft target for the Go runtime's garbage collector (runtime/debug.SetMemoryLimit), so it reclaims memory before RSS climbs as high as it naturally would between collections - trades some GC CPU time for a lower, steadier ceiling. Worth setting on a host with little headroom above what this run needs; delete this key to leave the runtime's own default behavior untouched. Syntax is GOMEMLIMIT's own: an integer plus an optional unit (B, KiB, MiB, GiB, TiB) - decimals are rejected (use 2560MiB, not 2.5GiB). A GOMEMLIMIT environment variable set on the process always overrides this value, so an operator can force a one-off limit without editing this file.",
+  "go-mem-limit": "2560MiB"
 }

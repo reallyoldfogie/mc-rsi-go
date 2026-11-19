@@ -99,6 +99,7 @@ type flags struct {
 	studentCandidates                     int
 	seedCandidatesFromArchive             bool
 	archiveExploreEveryRounds             int
+	goMemLimit                            string
 	clearAreaRadius                       int
 	cloneAreaFrom                         string
 	cloneAreaFromParsed                   [3]float64
@@ -158,6 +159,7 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.studentCandidates, "student-candidates", 1, "docs/plans/26 Phase 3: train this many Student candidates per round, each against its own slice of -parallel-envs, promoting whichever one both clears -win-z-score and has the largest mean advantage among those that do. 1 (the default) is exactly today's single-candidate behavior - no splitting, extra goroutines, or extra evaluation passes. Raising this trades parallel-envs-per-candidate for a wider search per round; must not exceed -parallel-envs. Candidates currently vary only by which envs/rollout they see, not by hyperparameters (leapfrog.Config.CandidateEntropyCoef exists for that but has no flag yet).")
 	fs.BoolVar(&f.seedCandidatesFromArchive, "seed-candidates-from-archive", false, "docs/plans/26 Phase 4b: with -student-candidates > 1, seed candidate 1..N-1's starting clone from a sampled MAP-Elites archive cell instead of the main teacher (candidate 0 always still clones the main teacher). false (the default) clones every candidate from the main teacher, today's Phase 3 behavior. Ignored when -student-candidates <= 1 or the archive is still empty.")
 	fs.IntVar(&f.archiveExploreEveryRounds, "archive-explore-every-rounds", 0, "docs/plans/26 Phase 4b: every Nth round, train one extra full round against a uniformly sampled MAP-Elites archive cell in addition to that round's main training. If that winner also beats the real main teacher under the same win-z-score gate (a cross-check, no extra training), it's promoted into the main teacher/student lineage exactly like a normal round's own win, and the displaced teacher is archived in turn so it isn't lost. Otherwise the result only refreshes the archive, never the main lineage (see exploreArchive's own doc comment). Roughly doubles that round's wall-clock cost. 0 (the default) disables this entirely - also a no-op until the archive has at least one cell.")
+	fs.StringVar(&f.goMemLimit, "go-mem-limit", "", "sets the Go runtime's soft memory limit (runtime/debug.SetMemoryLimit), in GOMEMLIMIT syntax - an integer plus an optional unit (B, KiB, MiB, GiB, TiB; decimals are rejected, e.g. use 2560MiB not 2.5GiB). Found live 2026-11-19: this makes the GC reclaim memory before RSS climbs as high as it naturally would between collections, trading GC CPU time for a lower, steadier ceiling - worth it on a host with little headroom above what a run needs. The GOMEMLIMIT environment variable, if set, always wins over this flag (an operator's explicit override beats a checked-in run-flags.json value). Empty (the default) leaves the runtime's own default behavior untouched.")
 	fs.IntVar(&f.maxStepTimeouts, "max-step-timeouts", 5, "end an episode once this many dispatched steps in a row hit the step timeout without their action resolving - bounds a wedged bot that would otherwise run its whole step budget while every other environment waits on it at the epoch barrier (found live: ~17 minutes); 0 disables. Ignored for an environment whose -mc-agent-config already sets its own")
 	fs.IntVar(&f.stuckTimeout, "stuck-timeout", 0, "end an episode once this many consecutive steps have produced a bit-for-bit identical observation vector (rlenv.Config.StuckTimeout) - a second, generic safety net alongside -max-step-timeouts: that one only catches a dispatched action's own Completion resolving late or with an error, so a bot that keeps dispatching successfully-resolving actions which still never change anything it observes (position, health/food, mine/craft state) can slip past it indefinitely. 0 (the default) disables the check, matching rlenv.Config's own zero-value default - this flag exists because, like -max-step-timeouts before it, this safety net was never actually wired up to any CLI flag here despite being implemented in rlenv. Ignored for an environment whose -mc-agent-config already sets its own")
 	fs.BoolVar(&f.normalizeObservation, "normalize-observation", false, "scale every observation feature to about [-1, 1] (rlenv.Config.NormalizeObservation). Raw blocks and degrees saturate the policy's first layer and, with a learning rate that isn't tiny, kill its ReLU units for good (found live). Changes what the policy sees, so it is part of the checkpoint's environment ID: a checkpoint trained one way is rejected by the other. Ignored for an environment whose -mc-agent-config already sets it")
@@ -303,6 +305,11 @@ func parseFlags(args []string) (flags, error) {
 	if f.archiveExploreEveryRounds < 0 {
 		return flags{}, fmt.Errorf("rsi-train: -archive-explore-every-rounds must not be negative, got %d", f.archiveExploreEveryRounds)
 	}
+	if f.goMemLimit != "" {
+		if _, err := parseGoMemLimit(f.goMemLimit); err != nil {
+			return flags{}, fmt.Errorf("rsi-train: -go-mem-limit: %w", err)
+		}
+	}
 	if f.sharedServer && f.sharedServerSeparationChunks <= 0 {
 		return flags{}, fmt.Errorf("rsi-train: -shared-server-separation-chunks must be positive, got %d", f.sharedServerSeparationChunks)
 	}
@@ -329,6 +336,9 @@ func run(args []string) error {
 	// deliberately logs paths and values, not the contents of mc-agent's
 	// config (which may contain an RCON password).
 	log.Printf("command-line flags: %+v", f)
+	if err := applyGoMemLimit(f.goMemLimit); err != nil {
+		return err
+	}
 	if f.competitionConfigPath != "" {
 		return runCompetition(f)
 	}
