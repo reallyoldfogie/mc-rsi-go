@@ -433,6 +433,18 @@ var (
 		Name: "rsi_archive_explore_rounds_total",
 		Help: "Completed Phase 4b archive-exploration rounds (trained against a sampled archive cell, not the main lineage), by outcome.",
 	}, []string{"outcome"})
+
+	// metricArchiveCrossCheckPromotionsTotal counts the rarer event: an
+	// archive-exploration round's winner also beat the real main
+	// teacher (leapfrog.Compare), earning a legitimate promotion into
+	// the main lineage - see exploreArchive's own doc comment. Separate
+	// from metricArchiveExploreRoundsTotal{outcome="won"}, which counts
+	// every win against the sampled archived teacher regardless of
+	// whether the cross-check against the main teacher also passed.
+	metricArchiveCrossCheckPromotionsTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "rsi_archive_cross_check_promotions_total",
+		Help: "Main-lineage generations promoted via docs/plans/26 Phase 4b's cross-check (an archive-exploration round's winner also beating the main teacher), not via a normal round's own training.",
+	})
 )
 
 // setCurriculumTaskWeightMetrics publishes weights (whatever

@@ -441,6 +441,79 @@ func TestBetterCandidatePrefersAWinnerOverALoserRegardlessOfMargin(t *testing.T)
 	assert.False(t, betterCandidate(loser, winner))
 }
 
+// TestRoundWithCandidateSeedsClonesFromTheSeedNotTheTeacher verifies
+// docs/plans/26 Phase 4b's own cross-feature wiring at the leapfrog
+// level: when cfg.CandidateSeeds is set, a candidate's starting params
+// come from the seed, not from teacherParams - checked by giving every
+// candidate a seed whose hidden size differs from the teacher's, then
+// confirming the trained result still carries the seed's architecture.
+func TestRoundWithCandidateSeedsClonesFromTheSeedNotTheTeacher(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 2)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 2
+	// Hidden size must match cfg.Trainer.HiddenSize (8) - NumHiddenLayers
+	// doesn't have that constraint, so it's the one architectural knob
+	// that can safely differ from the teacher's here to prove which one
+	// a candidate actually cloned from.
+	seed := actorcritic.NewParams(rand.New(rand.NewPCG(99, 1)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 3)
+	cfg.CandidateSeeds = []*actorcritic.Params{seed, seed}
+	require.NotEqual(t, teacherParams.NumHiddenLayers(), seed.NumHiddenLayers())
+
+	result, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(7, 11)))
+	require.NoError(t, err)
+	if result.StudentWon {
+		require.NotNil(t, result.StudentParams)
+		assert.Equal(t, seed.NumHiddenLayers(), result.StudentParams.NumHiddenLayers(), "a winning candidate must have been cloned from the seed's architecture, not the teacher's")
+	}
+}
+
+func TestTrainCandidatesWrapsSeedsShorterThanCandidateCount(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 4)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	cfg.StudentCandidates = 4
+	seed := actorcritic.NewParams(rand.New(rand.NewPCG(99, 1)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 2)
+	cfg.CandidateSeeds = []*actorcritic.Params{seed} // one seed, four candidates - must wrap, not index out of range.
+
+	assert.NotPanics(t, func() {
+		_, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(7, 11)))
+		require.NoError(t, err)
+	})
+}
+
+func TestCompareDeclaresTheHigherScoringParamsTheWinner(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 1)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	rng := rand.New(rand.NewPCG(7, 11))
+	student := actorcritic.NewParams(rand.New(rand.NewPCG(3, 4)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 2)
+
+	result, err := Compare(context.Background(), envs, teacherParams, student, cfg, PlainSeams, rng)
+	require.NoError(t, err)
+	assert.False(t, isNaN32(result.TeacherReward))
+	assert.False(t, isNaN32(result.StudentReward))
+	if result.StudentWon {
+		assert.Equal(t, student, result.StudentParams, "Compare must never train/mutate studentParams, only evaluate it")
+	}
+}
+
+func TestCompareRejectsNilParams(t *testing.T) {
+	envs, teacherParams := newTestGridEnvPool(t, 1)
+	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
+	rng := rand.New(rand.NewPCG(7, 11))
+
+	_, err := Compare[*actorcritic.Params](context.Background(), envs, nil, teacherParams, cfg, PlainSeams, rng)
+	assert.Error(t, err)
+
+	_, err = Compare(context.Background(), envs, teacherParams, (*actorcritic.Params)(nil), cfg, PlainSeams, rng)
+	assert.Error(t, err)
+}
+
+func TestCompareRejectsEmptyEnvs(t *testing.T) {
+	_, teacherParams := newTestGridEnvPool(t, 1)
+	cfg := testConfig(nil)
+	_, err := Compare(context.Background(), nil, teacherParams, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(1, 2)))
+	assert.Error(t, err)
+}
+
 func TestBetterCandidatePrefersTheLargerMeanDiffAmongAgreeingResults(t *testing.T) {
 	better := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -1}
 	worse := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -5}

@@ -233,6 +233,21 @@ type Config[P RecurrentOrNot] struct {
 	// one varying this specific knob.
 	CandidateEntropyCoef []float32
 
+	// CandidateSeeds, if non-empty and StudentCandidates > 1, overrides
+	// which params candidate i clones from (wrapping if there are more
+	// candidates than entries): candidate i trains
+	// seams.Snapshot(CandidateSeeds[i % len(CandidateSeeds)]) instead of
+	// a clone of teacherParams. A nil/empty slice (the default) clones
+	// every candidate from teacherParams, exactly as before this field
+	// existed. This package has no opinion on where a seed comes from -
+	// docs/plans/26 Phase 4b's own cmd/rsi-train caller populates this
+	// from its MAP-Elites archive, but nothing here knows that; a
+	// caller could just as well seed from anywhere else entirely.
+	// teacherParams remains what every candidate (seeded or not) is
+	// evaluated against - only where a candidate started from changes,
+	// never what it has to beat.
+	CandidateSeeds []P
+
 	// EvalGreedy makes evaluation act on each step's highest-probability
 	// action instead of sampling from the policy. Off by default: the
 	// policy that was trained is a stochastic one, and a greedy read of it
@@ -504,6 +519,47 @@ func Round[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacher
 	return summarizeRound(teacherScores, studentScores, studentParams, cfg), nil
 }
 
+// Compare evaluates two already-trained params against each other under
+// the same paired z-gate Round uses internally, without training
+// either one further - for a caller that already has two trained
+// candidates and wants to know whether one would legitimately beat the
+// other as "the current teacher," not whether a freshly trained student
+// would (docs/plans/26 Phase 4b's cross-check: an archive-exploration
+// round's winning student, re-evaluated against the main teacher, to
+// decide whether it's also earned a promotion into the main lineage).
+// studentParams's identity, not a snapshot/clone of it, is what ends up
+// in a won Result's StudentParams field, the same as summarizeRound
+// gives Round's own callers.
+func Compare[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacherParams, studentParams P, cfg Config[P], seams Seams[P], rng *rand.Rand) (Result[P], error) {
+	if len(envs) == 0 {
+		return Result[P]{}, fmt.Errorf("leapfrog: at least one environment is required")
+	}
+	if teacherParams == nil || studentParams == nil {
+		return Result[P]{}, fmt.Errorf("leapfrog: teacher and student params must not be nil")
+	}
+	if err := cfg.Validate(); err != nil {
+		return Result[P]{}, err
+	}
+
+	if cfg.OnBeforeEvaluation != nil {
+		cfg.OnBeforeEvaluation(EvalTeacher)
+	}
+	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	if err != nil {
+		return Result[P]{}, fmt.Errorf("leapfrog: evaluating teacher: %w", err)
+	}
+
+	if cfg.OnBeforeEvaluation != nil {
+		cfg.OnBeforeEvaluation(EvalStudent)
+	}
+	studentScores, err := evaluateAll(ctx, envs, studentParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	if err != nil {
+		return Result[P]{}, fmt.Errorf("leapfrog: evaluating student: %w", err)
+	}
+
+	return summarizeRound(teacherScores, studentScores, studentParams, cfg), nil
+}
+
 // roundWithCandidates is Round's cfg.StudentCandidates > 1 path
 // (docs/plans/26 Phase 3): train every candidate concurrently (each
 // against its own disjoint slice of envs - training can't share an env
@@ -568,10 +624,12 @@ func betterCandidate[P RecurrentOrNot](a, b Result[P]) bool {
 }
 
 // trainCandidates trains cfg.StudentCandidates students concurrently,
-// each against its own disjoint slice of envs (see splitEnvs) and,
-// if cfg.CandidateEntropyCoef is set, its own EntropyCoef override. Only
-// ever called from roundWithCandidates (cfg.StudentCandidates > 1), so
-// its own concurrency/splitting is never exercised at the default.
+// each against its own disjoint slice of envs (see splitEnvs), its own
+// EntropyCoef override if cfg.CandidateEntropyCoef is set, and its own
+// starting clone (teacherParams, or cfg.CandidateSeeds[i] if that's
+// set - see its own doc comment). Only ever called from
+// roundWithCandidates (cfg.StudentCandidates > 1), so its own
+// concurrency/splitting is never exercised at the default.
 func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacherParams P, cfg Config[P], seams Seams[P]) ([]P, error) {
 	slices := splitEnvs(envs, cfg.StudentCandidates)
 	candidates := make([]P, len(slices))
@@ -588,7 +646,11 @@ func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environmen
 			if len(cfg.CandidateEntropyCoef) > 0 {
 				candidateCfg.Trainer.EntropyCoef = cfg.CandidateEntropyCoef[i%len(cfg.CandidateEntropyCoef)]
 			}
-			candidates[i], errs[i] = trainStudent(ctx, envSlice, teacherParams, candidateCfg, seams)
+			seed := teacherParams
+			if len(cfg.CandidateSeeds) > 0 {
+				seed = cfg.CandidateSeeds[i%len(cfg.CandidateSeeds)]
+			}
+			candidates[i], errs[i] = trainStudent(ctx, envSlice, seed, candidateCfg, seams)
 			if errs[i] != nil {
 				cancel()
 			}

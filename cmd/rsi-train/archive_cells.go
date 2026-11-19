@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"math/rand/v2"
 	"time"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
@@ -100,4 +101,53 @@ func archiveStudentIfBetter[P any](dir string, params P, outcomes map[string]map
 		return
 	}
 	metricArchiveCellBestReturn.WithLabelValues(id).Set(float64(reward))
+}
+
+// buildCandidateSeeds returns leapfrog.Config.CandidateSeeds for this
+// round's docs/plans/26 Phase 3 training (numCandidates ==
+// cfg.StudentCandidates), seeding diverse starting points from the
+// MAP-Elites archive instead of every candidate cloning the same main
+// teacher - "Option 2" of the three archive-usefulness paths discussed
+// (docs/plans/26 Phase 4b's own sibling, "Option 3", is the cross-check
+// in exploreArchive).
+//
+// Index 0 is always teacherParams itself, never an archived cell - one
+// candidate keeps training exactly like today's baseline every round,
+// regardless of what the archive holds, so seeding never removes the
+// "at least one candidate is the known-good continuation" guarantee.
+// Indices 1..numCandidates-1 are archive cells sampled with replacement
+// (repeats are fine - a small archive seeding many candidates is still
+// useful diversity against teacherParams, even if two candidates end up
+// seeded from the same cell). Returns nil (not an error) if the archive
+// is empty or numCandidates <= 1 - leapfrog.Round already takes its
+// fast path at that point, so there's nothing useful to build.
+func buildCandidateSeeds[P any](dir, environmentID string, teacherParams P, numCandidates int, codec lineage.Codec[P], rng *rand.Rand) []P {
+	if numCandidates <= 1 {
+		return nil
+	}
+	cells, err := archive.List(dir)
+	if err != nil {
+		log.Printf("  archive: listing cells for candidate seeding: %v", err)
+		return nil
+	}
+	if len(cells) == 0 {
+		return nil
+	}
+	seeds := make([]P, numCandidates)
+	seeds[0] = teacherParams
+	for i := 1; i < numCandidates; i++ {
+		cell := cells[rng.IntN(len(cells))]
+		params, _, ok, err := archive.Load(dir, cell.ID, environmentID, codec)
+		if err != nil {
+			log.Printf("  archive: loading cell %q for candidate seeding: %v", cell.ID, err)
+			seeds[i] = teacherParams
+			continue
+		}
+		if !ok {
+			seeds[i] = teacherParams
+			continue
+		}
+		seeds[i] = params
+	}
+	return seeds
 }

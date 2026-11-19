@@ -2203,6 +2203,38 @@
         "orientation": "horizontal",
         "textMode": "value_and_name"
       }
+    },
+    {
+      "type": "stat",
+      "title": "Archive cross-check promotions (Options 2 & 3)",
+      "description": "rsi_archive_cross_check_promotions_total \u2014 generations promoted into the main lineage via docs/plans/26 Phase 4b's cross-check (an archive-exploration round's winner also beat the real main teacher under the same win-z-score gate), not via a normal round's own training. Separate from rsi_rounds_total/rsi_generation's usual source. Each promotion also archives the displaced teacher (see exploreArchive's doc comment), so it can win its way back later. Added 2026-11-18.",
+      "id": 129,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 281
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_archive_cross_check_promotions_total",
+          "legendFormat": "promotions",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name"
+      }
     }
   ],
   "templating": {
