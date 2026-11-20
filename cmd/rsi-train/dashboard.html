@@ -1157,32 +1157,51 @@ import * as THREE from "/vendor/three.module.min.js";
     if (activeView) activeView.blockMeshes = blockMeshes;
   }
 
+  // REMEMBERED_OPACITY dims a block the agent isn't currently looking at
+  // but remembers from its persistent world-memory (worldStreamBlock's
+  // own "remembered" flag - see cmd/rsi-train/worldstream.go's
+  // appendRememberedBlocks) - distinct enough from a fully-opaque, live
+  // block that it reads as "I think this is still here," not identical
+  // to something actually confirmed this tick.
+  var REMEMBERED_OPACITY = 0.35;
+
+  // dimmedMaterial returns a translucent clone of mat (or, for the
+  // per-face array shape resolveBlockMaterials/resolveChestMaterials
+  // produce, a clone of each entry) - cloning is cheap (shares the
+  // underlying Texture, only duplicates the lightweight Material
+  // object) and deliberately not cached: rebuildBlocks already rebuilds
+  // every mesh from scratch each "blocks" tick, so a fresh clone here
+  // costs no more than that and always reflects materialCache's latest
+  // resolved texture rather than a stale snapshot from before it
+  // finished loading.
+  function dimmedMaterial(mat) {
+    if (Array.isArray(mat)) return mat.map(dimmedMaterial);
+    var clone = mat.clone();
+    clone.transparent = true;
+    clone.opacity = REMEMBERED_OPACITY;
+    return clone;
+  }
+
   // rebuildBlocks replaces every block instance each "blocks" event,
   // rather than diffing against the previous event - worldStreamHandler
   // resends the full visible set on each block scan (see its own
   // doc comment on why: FindAllVisibleBlocksInSphere's ray-trace is
   // already the expensive part), so matching that here keeps this layer
-  // just as simple. One InstancedMesh per distinct block name found this
-  // tick - cheap to render even at a few thousand blocks, since the GPU
-  // only sees a handful of draw calls per name (one per cube face
-  // group) instead of one per block.
+  // just as simple. One InstancedMesh per distinct (block name, live vs
+  // remembered) pair found this tick - cheap to render even at a few
+  // thousand blocks, since the GPU only sees a handful of draw calls per
+  // group (one per cube face group) instead of one per block.
   function rebuildBlocks(blocks) {
     if (!scene) return;
     disposeBlockMeshes();
-    var groups = {};
-    blocks.forEach(function (b) {
-      var name = stripMCPrefix(b.name);
-      (groups[name] || (groups[name] = [])).push(b);
-    });
     var m = new THREE.Matrix4();
-    Object.keys(groups).forEach(function (name) {
-      var list = groups[name];
 
+    function addGroup(list, name, dim) {
       if (CHEST_SHAPES[name]) {
         resolveChestMaterials(name);
         var mats = chestMaterialCache[name];
-        var bodyMesh = new THREE.InstancedMesh(chestBodyGeometry, mats.body, list.length);
-        var lidMesh = new THREE.InstancedMesh(chestLidGeometry, mats.lid, list.length);
+        var bodyMesh = new THREE.InstancedMesh(chestBodyGeometry, dim ? dimmedMaterial(mats.body) : mats.body, list.length);
+        var lidMesh = new THREE.InstancedMesh(chestLidGeometry, dim ? dimmedMaterial(mats.lid) : mats.lid, list.length);
         list.forEach(function (b, i) {
           m.makeTranslation(b.x + 0.5, b.y + CHEST_BODY_H / 2, b.z + 0.5);
           bodyMesh.setMatrixAt(i, m);
@@ -1198,7 +1217,7 @@ import * as THREE from "/vendor/three.module.min.js";
       }
 
       resolveBlockMaterials(name);
-      var mesh = new THREE.InstancedMesh(boxGeometry, materialCache[name], list.length);
+      var mesh = new THREE.InstancedMesh(boxGeometry, dim ? dimmedMaterial(materialCache[name]) : materialCache[name], list.length);
       list.forEach(function (b, i) {
         m.makeTranslation(b.x + 0.5, b.y + 0.5, b.z + 0.5);
         mesh.setMatrixAt(i, m);
@@ -1206,7 +1225,16 @@ import * as THREE from "/vendor/three.module.min.js";
       mesh.instanceMatrix.needsUpdate = true;
       scene.add(mesh);
       blockMeshes.push(mesh);
+    }
+
+    var groups = {}, rememberedGroups = {};
+    blocks.forEach(function (b) {
+      var name = stripMCPrefix(b.name);
+      var bucket = b.remembered ? rememberedGroups : groups;
+      (bucket[name] || (bucket[name] = [])).push(b);
     });
+    Object.keys(groups).forEach(function (name) { addGroup(groups[name], name, false); });
+    Object.keys(rememberedGroups).forEach(function (name) { addGroup(rememberedGroups[name], name, true); });
   }
 
   // updateCameraFromPosition mirrors the same yaw convention the 2D

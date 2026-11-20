@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/reallyoldfogie/mc-agent/models"
 )
 
 // worldStreamRadius bounds how far out agentRegistry.worldStreamHandler asks
@@ -47,20 +49,77 @@ type worldStreamPositionEvent struct {
 // models.VisibleBlockInfo — BlockName is already resolved there, so there's
 // nothing left for this layer to look up.
 type worldStreamBlock struct {
-	X    int    `json:"x"`
-	Y    int    `json:"y"`
-	Z    int    `json:"z"`
-	Name string `json:"name"`
+	X          int    `json:"x"`
+	Y          int    `json:"y"`
+	Z          int    `json:"z"`
+	Name       string `json:"name"`
+	Remembered bool   `json:"remembered,omitempty"`
 }
 
 // worldStreamBlocksEvent is one "blocks" SSE message — every non-air block
 // currently visible from the bot's own position (see
 // agent.FindAllVisibleBlocksInSphere's own doc comment for how "visible"
-// is defined: real ray-traced line of sight, not just "within some box").
+// is defined: real ray-traced line of sight, not just "within some box"),
+// plus (Remembered: true) whatever this agent's own persistent world-
+// memory recalls nearby but outside its *current* line of sight - without
+// this, a block that's still physically there but just not in direct LOS
+// this exact tick would otherwise vanish from the view every time the bot
+// looks away, then pop back the instant it looks back. Only sent when the
+// agent satisfies the rememberedBlocksAgent capability (i.e. persistent
+// world-memory is actually enabled - see its own doc comment).
 type worldStreamBlocksEvent struct {
 	Index  int                `json:"index"`
 	Type   string             `json:"type"`
 	Blocks []worldStreamBlock `json:"blocks"`
+}
+
+// rememberedBlocksAgent is the optional capability worldStreamHandler
+// type-asserts for, mirroring rlenv.MineTargetMemoryAgent's own pattern
+// (mc-agent's rlenv/environment.go) rather than adding this to the much
+// larger models.Agent interface: an agent whose persistent world-memory
+// is disabled ("none", the default) just doesn't satisfy this, and the
+// handler falls back to sending only the live LOS scan, same as before
+// this existed.
+type rememberedBlocksAgent interface {
+	RememberedBlocksNear(radius int) ([]models.VisibleBlockInfo, error)
+}
+
+// appendRememberedBlocks appends agent's own remembered-but-not-currently-
+// visible blocks (Remembered: true) to blocks, skipping anything already
+// present at that exact position (live LOS always wins - it's strictly
+// fresher than memory) and any air name (shouldn't occur - world-memory's
+// own ambient scan already filters these before ever recording them, see
+// mc-agent's agent/memory_scan.go - but cheap to double-check rather than
+// trust a different package's invariant silently). agent not satisfying
+// rememberedBlocksAgent (persistent world-memory disabled) or the lookup
+// failing (e.g. position not yet initialized) is a silent no-op, not an
+// error - this is purely an enrichment of the live view, never something
+// its absence should interrupt.
+func appendRememberedBlocks(blocks []worldStreamBlock, agent any, radius int) []worldStreamBlock {
+	locator, ok := agent.(rememberedBlocksAgent)
+	if !ok {
+		return blocks
+	}
+	remembered, err := locator.RememberedBlocksNear(radius)
+	if err != nil || len(remembered) == 0 {
+		return blocks
+	}
+	seen := make(map[[3]int]bool, len(blocks))
+	for _, b := range blocks {
+		seen[[3]int{b.X, b.Y, b.Z}] = true
+	}
+	for _, b := range remembered {
+		if isAirBlockName(b.BlockName) {
+			continue
+		}
+		key := [3]int{b.X, b.Y, b.Z}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		blocks = append(blocks, worldStreamBlock{X: b.X, Y: b.Y, Z: b.Z, Name: b.BlockName, Remembered: true})
+	}
+	return blocks
 }
 
 // worldStreamEntitiesEvent is the current tracked-entity set near the bot.
@@ -189,6 +248,7 @@ func (r *agentRegistry) worldStreamHandler(w http.ResponseWriter, req *http.Requ
 				}
 				blocks = append(blocks, worldStreamBlock{X: b.X, Y: b.Y, Z: b.Z, Name: b.BlockName})
 			}
+			blocks = appendRememberedBlocks(blocks, agent, worldStreamRadius)
 			writeSSE(w, worldStreamBlocksEvent{Type: "blocks", Blocks: blocks})
 		}
 		flusher.Flush()
@@ -272,6 +332,7 @@ func (r *agentRegistry) worldStreamAllHandler(w http.ResponseWriter, req *http.R
 				}
 				blocks = append(blocks, worldStreamBlock{X: b.X, Y: b.Y, Z: b.Z, Name: b.BlockName})
 			}
+			blocks = appendRememberedBlocks(blocks, item.snapshot.agent, worldStreamRadius)
 			writeSSE(w, worldStreamBlocksEvent{Index: item.snapshot.Index, Type: "blocks", Blocks: blocks})
 		}
 
