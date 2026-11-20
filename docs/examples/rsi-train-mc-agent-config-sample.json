@@ -14,8 +14,10 @@
     "arrival_threshold": 1.5,
     "step_timeout_seconds": 30
   },
-  "_comment_memory": "Optional. 'json' (mc-agent's default if this whole section is omitted) rewrites each agent's ENTIRE accumulated world-memory sighting history on every single sighting - found live 2026-11-19 to dominate allocation churn with many parallel agents (pprof'd at ~34GB over one process's lifetime). 'bbolt' (always available, no new dependency) avoids the whole-file-rewrite cost - see mc-agent's docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md 'Backend 2'. Worth setting for any multi-agent rsi-train run; switching backends starts each agent's sighting cache fresh (no migration from old memory/*.json files), which only affects this remembered-block-location cache, not the RL policy/checkpoint.",
+  "_comment_memory": "Optional. 'none' (mc-agent's default if this whole section is omitted, as of 2026-11-19) disables world-memory entirely. 'json' rewrites each agent's ENTIRE accumulated world-memory sighting history on every single sighting - found live 2026-11-19 to dominate allocation churn with many parallel agents (pprof'd at ~34GB over one process's lifetime). 'bbolt' (always available, no new dependency) avoids the whole-file-rewrite cost - see mc-agent's docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md 'Backend 2'. Worth setting for any multi-agent rsi-train run; switching backends starts each agent's sighting cache fresh (no migration from old memory/*.json files), which only affects this remembered-block-location cache, not the RL policy/checkpoint. With 'json' or 'bbolt', an ambient scan loop also runs for each agent's whole lifetime (agent/memory_scan.go) so the store fills from ordinary unattended operation, not only while cmd/rsi-train's own spectator worldstream happens to be watching one bot - scan_radius/scan_interval_seconds (both optional, default 16 blocks/2s) tune its cost across however many agents are running.",
   "memory": {
-    "backend": "bbolt"
+    "backend": "bbolt",
+    "scan_radius": 16,
+    "scan_interval_seconds": 2
   }
 }

@@ -36,6 +36,11 @@
 /runs/
 run.pid
 
+# mc-agent's own per-agent persistent world-memory store files
+# (memory.dir defaults to "memory" - see docs/examples/README.md) -
+# runtime data, not source.
+/memory/
+
 # Your own launch script - every real run's flag values (paths, ports,
 # safety-net thresholds) are specific to that run/experiment, and may be
 # worth keeping private beyond that too. start_trainer.sh.example is the

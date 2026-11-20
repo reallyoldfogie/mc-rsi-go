@@ -44,14 +44,24 @@ addresses (adjust those for your own server, same as the combat samples below) -
 location by default, safe to run without touching any other checkpoint directory on disk.
 
 `rsi-train-mc-agent-config-sample.json` itself has one addition worth calling out:
-**`memory.backend: "bbolt"`**. mc-agent's default world-memory backend (`"json"`, used when this
-whole `memory` section is omitted) rewrites each agent's entire accumulated sighting history on
-every single new sighting - found live 2026-11-19 to dominate allocation churn with many parallel
-agents (pprof'd at ~34GB of `json.MarshalIndent`/`bytes.Clone` over one process's lifetime).
-`bbolt` avoids that whole-file-rewrite cost and needs no new dependency. Worth setting for any
-multi-agent `rsi-train` run; switching backends starts each agent's sighting cache fresh (no
-migration from old `memory/*.json` files) - this only affects mc-agent's own remembered-block-
-location cache, never the RL policy/checkpoint.
+**`memory.backend: "bbolt"`**. mc-agent's default world-memory backend (`"none"`, used when this
+whole `memory` section is omitted) disables world-memory entirely - a caller opts in explicitly
+instead of silently getting `"json"`'s cost (below). `"json"` rewrites each agent's entire
+accumulated sighting history on every single new sighting - found live 2026-11-19 to dominate
+allocation churn with many parallel agents (pprof'd at ~34GB of `json.MarshalIndent`/`bytes.Clone`
+over one process's lifetime). `bbolt` avoids that whole-file-rewrite cost and needs no new
+dependency. Worth setting for any multi-agent `rsi-train` run; switching backends starts each
+agent's sighting cache fresh (no migration from old `memory/*.json` files) - this only affects
+mc-agent's own remembered-block-location cache, never the RL policy/checkpoint.
+
+With `"json"` or `"bbolt"`, each agent also runs an ambient scan loop for its whole lifetime
+(mc-agent's `agent/memory_scan.go`) that periodically ray-traces its own visible blocks and feeds
+them through a dedup cache into the store - without it, the store would only ever fill while
+something else (e.g. this trainer's own spectator `/agents/world` worldstream) happened to be
+ray-tracing the same agent for an unrelated reason, which for an unattended run can mean never.
+`memory.scan_radius`/`memory.scan_interval_seconds` (both optional, default 16 blocks/2s) tune its
+cost - deliberately smaller/slower than worldstream's own spectator defaults (radius 24, 1s),
+since this runs for every agent continuously rather than one agent while a human watches.
 
 # Combat training/competition sample configs
 
