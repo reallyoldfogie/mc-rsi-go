@@ -13,8 +13,9 @@ if it doesn't name a real flag. A key starting with `_` (several in the sample) 
 comment, same convention as `curriculum.json`'s own `_comment` keys - JSON has no native comment
 syntax.
 
-The sample demonstrates the three flags this session's work added for using the MAP-Elites
-archive and PBT-style parallel candidates together (`docs/plans/26`, Phases 3/4b/4c):
+The sample demonstrates the flags this session's work added for using the MAP-Elites archive
+and PBT-style parallel candidates together (`docs/plans/26`, Phases 3/4b/4c), plus one unrelated
+memory-pressure fix found along the way:
 
 - **`student-candidates`** (Phase 3): train N Student candidates per round instead of one, each
   against its own slice of `-parallel-envs`, promoting whichever beats the Teacher by the
@@ -27,13 +28,30 @@ archive and PBT-style parallel candidates together (`docs/plans/26`, Phases 3/4b
   against a sampled archive cell; if that winner also beats the real Teacher (a cross-check, no
   extra training), it's promoted into the main lineage and the Teacher it displaced is archived
   in turn. `0` (the default) disables this.
+- **`go-mem-limit`**: a soft target for the Go garbage collector (`runtime/debug.SetMemoryLimit`),
+  so it reclaims memory before RSS climbs as high as it naturally would between collections -
+  worth setting on a host with little RAM headroom above what a run needs (found live
+  2026-11-19, after a WSL crash traced to exactly this). GOMEMLIMIT syntax: an integer plus a
+  unit (`B`/`KiB`/`MiB`/`GiB`/`TiB`) - no decimals (`2.5GiB` is rejected at startup; use
+  `2560MiB`). A `GOMEMLIMIT` environment variable set on the process always overrides this value.
 
-All three default to today's exact pre-`docs/plans/26` behavior, so adding this file's keys (or
-leaving any of them out) only ever opts further into these features, never changes anything by
-surprise. Requires a real Minecraft server reachable at
-`rsi-train-mc-agent-config-sample.json`'s `connection`/`rcon` addresses (adjust those for your own
-server, same as the combat samples below) - `checkpoint-dir`/`metrics-addr` point at a scratch
+All four default to today's exact pre-`docs/plans/26` behavior (or, for `go-mem-limit`, to the Go
+runtime's own unset-limit default), so adding this file's keys (or leaving any of them out) only
+ever opts further into these features, never changes anything by surprise. Requires a real
+Minecraft server reachable at `rsi-train-mc-agent-config-sample.json`'s `connection`/`rcon`
+addresses (adjust those for your own server, same as the combat samples below) -
+`checkpoint-dir`/`metrics-addr` point at a scratch
 location by default, safe to run without touching any other checkpoint directory on disk.
+
+`rsi-train-mc-agent-config-sample.json` itself has one addition worth calling out:
+**`memory.backend: "bbolt"`**. mc-agent's default world-memory backend (`"json"`, used when this
+whole `memory` section is omitted) rewrites each agent's entire accumulated sighting history on
+every single new sighting - found live 2026-11-19 to dominate allocation churn with many parallel
+agents (pprof'd at ~34GB of `json.MarshalIndent`/`bytes.Clone` over one process's lifetime).
+`bbolt` avoids that whole-file-rewrite cost and needs no new dependency. Worth setting for any
+multi-agent `rsi-train` run; switching backends starts each agent's sighting cache fresh (no
+migration from old `memory/*.json` files) - this only affects mc-agent's own remembered-block-
+location cache, never the RL policy/checkpoint.
 
 # Combat training/competition sample configs
 

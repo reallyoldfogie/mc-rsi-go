@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	mcconfig "github.com/reallyoldfogie/mc-agent/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -189,6 +190,18 @@ func TestParseFlagsAcceptsTheArchiveAndPBTSampleRunConfig(t *testing.T) {
 	assert.Equal(t, 2, f.studentCandidates)
 	assert.True(t, f.seedCandidatesFromArchive)
 	assert.Equal(t, 5, f.archiveExploreEveryRounds)
+}
+
+// TestMcAgentConfigSampleLoadsAndSetsTheBboltMemoryBackend guards the
+// mc-agent-config sample the test above points at: it must actually
+// parse through mc-agent's own mcconfig.Load (not just exist as valid
+// JSON) and carry the "memory" section documented live 2026-11-19
+// (docs/plans/26's jsonstore-churn fix), same "never silently leave
+// stale, copy-pasted-but-broken documentation" reasoning as that test.
+func TestMcAgentConfigSampleLoadsAndSetsTheBboltMemoryBackend(t *testing.T) {
+	settings, err := mcconfig.Load("../../docs/examples/rsi-train-mc-agent-config-sample.json")
+	require.NoError(t, err)
+	assert.Equal(t, "bbolt", settings.Memory.Backend)
 }
 
 func TestParseFlagsRejectsAnUnknownKeyInRunConfigFile(t *testing.T) {

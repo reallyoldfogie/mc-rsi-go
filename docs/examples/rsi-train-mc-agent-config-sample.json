@@ -13,5 +13,9 @@
     "target_offset": [5, 0, 0],
     "arrival_threshold": 1.5,
     "step_timeout_seconds": 30
+  },
+  "_comment_memory": "Optional. 'json' (mc-agent's default if this whole section is omitted) rewrites each agent's ENTIRE accumulated world-memory sighting history on every single sighting - found live 2026-11-19 to dominate allocation churn with many parallel agents (pprof'd at ~34GB over one process's lifetime). 'bbolt' (always available, no new dependency) avoids the whole-file-rewrite cost - see mc-agent's docs/plans/PERSISTENT_WORLD_MEMORY_PLAN.md 'Backend 2'. Worth setting for any multi-agent rsi-train run; switching backends starts each agent's sighting cache fresh (no migration from old memory/*.json files), which only affects this remembered-block-location cache, not the RL policy/checkpoint.",
+  "memory": {
+    "backend": "bbolt"
   }
 }
