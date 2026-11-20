@@ -46,7 +46,9 @@
         {
           "expr": "label_replace(up{job=\"$trainer_job\"} == 0, \"phase\", \"\", \"\", \"\") or label_replace(up{job=\"$trainer_job\"} == 1 and on() (rsi_evaluation_in_progress == 0), \"phase\", \"TRAIN\", \"\", \"\") or label_replace(up{job=\"$trainer_job\"} == 1 and on() (rsi_evaluation_in_progress == 1), \"phase\", \"EVAL\", \"\", \"\")",
           "legendFormat": "{{phase}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "fieldConfig": {
@@ -94,7 +96,12 @@
           "calcs": [
             "lastNotNull"
           ]
-        }
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 36
+        },
+        "justifyMode": "center"
       }
     },
     {
