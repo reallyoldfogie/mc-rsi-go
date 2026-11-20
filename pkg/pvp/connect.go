@@ -69,15 +69,17 @@ func ConnectManagedParticipant(ctx context.Context, p Participant, settings mcco
 	}
 
 	cfg := models.AgentConfig{
-		Name:             auth.Name,
-		Address:          conn.Address,
-		Version:          version,
-		Auth:             auth,
-		Authenticated:    !conn.Offline,
-		MCDataGenPath:    conn.MCDataGenPath,
-		MCProtocolGoPath: conn.MCProtocolGoPath,
-		StopFilePath:     ".agentStop-pvp-" + auth.Name,
-		RCON:             rcon,
+		Name:               auth.Name,
+		Address:            conn.Address,
+		Version:            version,
+		Auth:               auth,
+		Authenticated:      !conn.Offline,
+		MCDataGenPath:      conn.MCDataGenPath,
+		MCProtocolGoPath:   conn.MCProtocolGoPath,
+		StopFilePath:       ".agentStop-pvp-" + auth.Name,
+		RCON:               rcon,
+		MemoryStoreBackend: settings.Memory.Backend,
+		MemoryStoreDir:     settings.Memory.Dir,
 	}
 
 	a, err := agent.New(cfg)

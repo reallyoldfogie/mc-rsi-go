@@ -3010,20 +3010,22 @@ func connectAgent(ctx context.Context, settings mcconfig.Settings, instanceSuffi
 	}
 
 	cfg := models.AgentConfig{
-		Name:             auth.Name,
-		Address:          conn.Address,
-		Version:          version,
-		Auth:             auth,
-		Authenticated:    !conn.Offline,
-		MCDataGenPath:    conn.MCDataGenPath,
-		MCProtocolGoPath: conn.MCProtocolGoPath,
-		StopFilePath:     ".agentStop" + instanceSuffix,
-		LogLevel:         logLevel,
-		LogWriter:        packetLog,
-		RCON:             rcon,
-		EnableReplay:     replay.Enable,
-		ReplayOutput:     replay.Output,
-		ReplayGenerator:  replay.Generator,
+		Name:               auth.Name,
+		Address:            conn.Address,
+		Version:            version,
+		Auth:               auth,
+		Authenticated:      !conn.Offline,
+		MCDataGenPath:      conn.MCDataGenPath,
+		MCProtocolGoPath:   conn.MCProtocolGoPath,
+		StopFilePath:       ".agentStop" + instanceSuffix,
+		LogLevel:           logLevel,
+		LogWriter:          packetLog,
+		RCON:               rcon,
+		EnableReplay:       replay.Enable,
+		ReplayOutput:       replay.Output,
+		ReplayGenerator:    replay.Generator,
+		MemoryStoreBackend: settings.Memory.Backend,
+		MemoryStoreDir:     settings.Memory.Dir,
 	}
 
 	a, err := agent.New(cfg)
