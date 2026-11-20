@@ -828,7 +828,7 @@ func run(args []string) error {
 		// leapfrog.Round has no "evaluation ended" hook to clear this from
 		// inside (only OnBeforeEvaluation, which sets it) - Round returning,
 		// successfully or not, is the one point every path converges on.
-		evaluationInProgress.Store(false)
+		setEvaluationInProgress(false)
 		// cfg.ResumeStudent only ever applies to the very first round a
 		// resumed process runs — every later round's Student is always a
 		// fresh clone of *that* round's own teacherParams (which only
@@ -1852,7 +1852,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		start := time.Now()
 		lastEpochEnd = start
 		result, err := leapfrog.Round(ctx, envs, teacherParams, cfg, leapfrog.RecurrentSeams, rng)
-		evaluationInProgress.Store(false)
+		setEvaluationInProgress(false)
 		cfg.ResumeStudent = nil
 		cfg.ResumeOptimizerState = nil
 		cfg.ResumeStudentStartEpoch = 0

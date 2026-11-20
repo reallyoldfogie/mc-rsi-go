@@ -56,10 +56,24 @@ var evaluationInProgress atomic.Bool
 // "evaluation ended" hook of its own to clear it from inside).
 func markEvaluationInProgress(onBeforeEvaluation func(leapfrog.EvalSide)) func(leapfrog.EvalSide) {
 	return func(side leapfrog.EvalSide) {
-		evaluationInProgress.Store(true)
+		setEvaluationInProgress(true)
 		if onBeforeEvaluation != nil {
 			onBeforeEvaluation(side)
 		}
+	}
+}
+
+// setEvaluationInProgress updates evaluationInProgress and its exported
+// Prometheus mirror together, so the two can never drift - every write to
+// evaluationInProgress goes through this instead of calling Store
+// directly. Backs the Grafana "Process" panel's train/eval sub-label
+// (monitoring/grafana/dashboards/rsi-training.json), added 2026-11-19.
+func setEvaluationInProgress(v bool) {
+	evaluationInProgress.Store(v)
+	if v {
+		metricEvaluationInProgress.Set(1)
+	} else {
+		metricEvaluationInProgress.Set(0)
 	}
 }
 
@@ -209,6 +223,11 @@ var (
 	metricEvalWinZThreshold = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "rsi_eval_win_zscore_threshold",
 		Help: "The -win-z-score this run promotes at: a Student must beat the Teacher by at least this many standard errors (0 = plain strictly-greater rule).",
+	})
+
+	metricEvaluationInProgress = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "rsi_evaluation_in_progress",
+		Help: "1 while the current round is running its Teacher/Student evaluation episodes, 0 while it's training (or between rounds). Mirrors the in-process evaluationInProgress flag - see setEvaluationInProgress. Only meaningful while rsi-train is actually up (up{job=...} == 1); a dead process can't update this, so the Grafana 'Process' panel masks it on scrape failure rather than trusting a stale last value.",
 	})
 
 	metricEpochAvgReturn = promauto.NewGauge(prometheus.GaugeOpts{

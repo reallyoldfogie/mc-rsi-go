@@ -30,7 +30,7 @@
     {
       "type": "stat",
       "title": "Process",
-      "description": "Whether Prometheus's last scrape of rsi-train's /metrics endpoint succeeded. 1 = reachable, 0 = the process is down or the metrics server can't be reached.",
+      "description": "Whether Prometheus's last scrape of rsi-train's /metrics endpoint succeeded (OFFLINE if not), and while LIVE, whether the current round is training or evaluating (TRAIN/EVAL sub-label, mirroring rsi_evaluation_in_progress). Added 2026-11-19.",
       "id": 1,
       "gridPos": {
         "h": 4,
@@ -44,7 +44,8 @@
       },
       "targets": [
         {
-          "expr": "up{job=\"$trainer_job\"}",
+          "expr": "label_replace(up{job=\"$trainer_job\"} == 0, \"phase\", \"\", \"\", \"\") or label_replace(up{job=\"$trainer_job\"} == 1 and on() (rsi_evaluation_in_progress == 0), \"phase\", \"TRAIN\", \"\", \"\") or label_replace(up{job=\"$trainer_job\"} == 1 and on() (rsi_evaluation_in_progress == 1), \"phase\", \"EVAL\", \"\", \"\")",
+          "legendFormat": "{{phase}}",
           "refId": "A"
         }
       ],
@@ -64,7 +65,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "DOWN",
+                  "text": "OFFLINE",
                   "color": "red"
                 }
               }
@@ -86,7 +87,7 @@
         }
       },
       "options": {
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "background",
         "graphMode": "none",
         "reduceOptions": {
