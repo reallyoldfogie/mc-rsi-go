@@ -907,6 +907,20 @@ func run(args []string) error {
 			log.Printf("round %d: persisting round-counter state for dashboard restart-survival: %v", round, err)
 		}
 
+		// The round is over, so its recovery checkpoints describe a student
+		// that is now either the new teacher (saved above) or discarded. Left
+		// in place, a restart early in the next round would resume - or
+		// re-save as "final" - that finished student under the same parent
+		// generation (a lost round keeps it), wrongly starting the next round
+		// from it, already past its epoch budget. Done here, before the
+		// archive calls below, deliberately: those aren't this round's own
+		// outcome, and a panic or error inside them (found live 2026-11-19 -
+		// archiveStudentIfBetter crashed on a nil params) must not be able to
+		// skip this cleanup and orphan a stale checkpoint for the next round
+		// to wrongly inherit.
+		clearInterimCheckpoints(interimDir)
+		madeEpochProgress = false
+
 		log.Printf("round %d (%s): teacher=%.3f student=%.3f studentWon=%v generation=%d (n=%d/side, std teacher=%.2f student=%.2f, paired diff=%+.3f ± %.3f)",
 			round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon, rec.Generation,
 			result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr)
@@ -945,15 +959,6 @@ func run(args []string) error {
 				archiveStudentIfBetter(f.checkpointDir, displacedTeacher, snapshotTaskOutcomeCounts(), environmentID, displacedGeneration, displacedReward, lineage.PlainCodec)
 			}
 		}
-
-		// The round is over, so its recovery checkpoints describe a student
-		// that is now either the new teacher (saved above) or discarded. Left
-		// in place, a restart early in the next round would resume - or
-		// re-save as "final" - that finished student under the same parent
-		// generation (a lost round keeps it), wrongly starting the next round
-		// from it, already past its epoch budget.
-		clearInterimCheckpoints(interimDir)
-		madeEpochProgress = false
 	}
 	if networkDead {
 		// A dead student must not be resumed or saved as the latest progress.
@@ -1925,6 +1930,20 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			log.Printf("recurrent round %d: persisting round-counter state: %v", round, err)
 		}
 
+		// The round is over, so its recovery checkpoints describe a student
+		// that is now either the new teacher (saved above) or discarded. Left
+		// in place, a restart early in the next round would resume - or
+		// re-save as "final" - that finished student under the same parent
+		// generation (a lost round keeps it), wrongly starting the next round
+		// from it, already past its epoch budget. Done here, before the
+		// archive calls below, deliberately: those aren't this round's own
+		// outcome, and a panic or error inside them (found live 2026-11-19 -
+		// archiveStudentIfBetter crashed on a nil params) must not be able to
+		// skip this cleanup and orphan a stale checkpoint for the next round
+		// to wrongly inherit.
+		clearInterimCheckpoints(interimDir)
+		madeEpochProgress = false
+
 		log.Printf("round %d (%s): teacher=%.3f student=%.3f studentWon=%v generation=%d (n=%d/side, std teacher=%.2f student=%.2f, paired diff=%+.3f ± %.3f)",
 			round, elapsed, result.TeacherReward, result.StudentReward, result.StudentWon, rec.Generation,
 			result.EvalEpisodes, result.TeacherStd, result.StudentStd, result.MeanDiff, result.DiffStdErr)
@@ -1975,8 +1994,6 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				archiveStudentIfBetter(f.checkpointDir, displacedTeacher, snapshotTaskOutcomeCounts(), environmentID, displacedGeneration, displacedReward, lineage.RecurrentCodec)
 			}
 		}
-		clearInterimCheckpoints(interimDir)
-		madeEpochProgress = false
 	}
 	// Drained here, explicitly and synchronously, before either return
 	// below: no more Submits happen once the round loop above has exited,
