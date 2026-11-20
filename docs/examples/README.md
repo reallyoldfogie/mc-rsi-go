@@ -63,6 +63,45 @@ ray-tracing the same agent for an unrelated reason, which for an unattended run 
 cost - deliberately smaller/slower than worldstream's own spectator defaults (radius 24, 1s),
 since this runs for every agent continuously rather than one agent while a human watches.
 
+### Inspecting the bbolt world-memory store
+
+`bbolt` (the backend, and the `bbolt` CLI used below - `go install
+go.etcd.io/bbolt/cmd/bbolt@latest`) locks its file exclusively for as long as the owning agent
+process has it open, so a second process - including the CLI itself - can't even open it
+read-only while training is running. Copy the file out first; a plain `cp` doesn't need the lock:
+
+```bash
+cp memory/<AgentName>.bbolt /tmp/snapshot.bbolt
+```
+
+Values are plain JSON (or plain text for one bucket - see below), fully readable; only the *keys*
+are binary-encoded (item name + position, packed for ordered range scans), so list them as hex and
+re-feed each one to `get`:
+
+```bash
+bbolt keys /tmp/snapshot.bbolt sightings --format hex | while read -r k; do
+  bbolt get /tmp/snapshot.bbolt sightings "$k" --parse-format hex
+done
+```
+
+Each line comes back like `{"ItemOrBlockName":"minecraft:dirt","Position":{"X":2560,"Y":-2,"Z":-78,"Dimension":""},"ObservedAt":"...","Container":null}` -
+pipe through `jq` to prettify or filter (e.g. `... | jq 'select(.ItemOrBlockName=="minecraft:iron_ore")'`).
+
+Same pattern for the other buckets, swapping the bucket name:
+- `sightings` - loose block sightings, JSON `memorystore.Sighting`.
+- `container_sightings` - chest/container slot contents, same JSON shape.
+- `reservations` - build-footprint claims, JSON `{"Position":...,"StructureID":...}`.
+- `loose_position_index` - the reverse index (position to item name); values here are a **plain
+  string**, not JSON.
+
+For just a bucket-size overview instead of a full dump:
+
+```bash
+for b in $(bbolt buckets /tmp/snapshot.bbolt); do
+  echo "$b: $(bbolt keys /tmp/snapshot.bbolt "$b" | wc -l)"
+done
+```
+
 # Combat training/competition sample configs
 
 Two-phase flow: **train** (self-play, produces frozen checkpoints) then
