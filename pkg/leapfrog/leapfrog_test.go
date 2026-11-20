@@ -3,6 +3,7 @@ package leapfrog
 import (
 	"context"
 	"math/rand/v2"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -570,6 +571,35 @@ func TestRoundCallsOnBeforeEvaluationOncePerSideInOrder(t *testing.T) {
 	assert.Equal(t, []EvalSide{EvalTeacher, EvalStudent}, seenSides)
 }
 
+// TestRoundSkipsResumedEvaluationEpisodesAndReportsOnlyFreshOnes is the
+// Round-level guard for docs/plans/26's evaluation-checkpointing fix:
+// ResumeTeacherScores/ResumeStudentScores pre-seed one of testConfig's
+// two EvalEpisodes per side, so Round must only run (and report via
+// OnEvalEpisode) the one remaining episode per side, not re-run both.
+func TestRoundSkipsResumedEvaluationEpisodesAndReportsOnlyFreshOnes(t *testing.T) {
+	env, teacherParams := newTestGridEnv(t)
+	cfg := testConfig(env)
+	require.Equal(t, 2, cfg.EvalEpisodes, "test assumes exactly one of two episodes per side is pre-resumed")
+	cfg.ResumeTeacherScores = [][]EpisodeResult{episodeResults(1.5)}
+	cfg.ResumeStudentScores = [][]EpisodeResult{episodeResults(2.5)}
+
+	type call struct {
+		side  EvalSide
+		index int
+	}
+	var calls []call
+	cfg.OnEvalEpisode = func(side EvalSide, envIndex, episodeIndex int, result EpisodeResult) {
+		calls = append(calls, call{side, episodeIndex})
+	}
+
+	_, err := Round(context.Background(), []rl.Environment{env}, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(1, 2)))
+	require.NoError(t, err)
+
+	require.Len(t, calls, 2, "one fresh episode per side, not two")
+	assert.Equal(t, call{EvalTeacher, 1}, calls[0], "the resumed episode (index 0) must not be reported again")
+	assert.Equal(t, call{EvalStudent, 1}, calls[1])
+}
+
 // newTestGridEnv builds a small, deterministic gridworldenv instance
 // (gridworldenv's own layout is fixed regardless of rng — see
 // pkg/reinforce.EnvFactory's doc comment in cRL-go) plus a freshly
@@ -676,7 +706,7 @@ func TestEvaluateAllRunsEveryEnvironmentAndKeepsPerEnvironmentOrder(t *testing.T
 	b := &scriptedEnv{rewards: []float32{10, 20, 30}}
 	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 
-	scores, err := evaluateAll(context.Background(), []rl.Environment{a, b}, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)))
+	scores, err := evaluateAll(context.Background(), []rl.Environment{a, b}, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), nil, nil)
 	require.NoError(t, err)
 
 	// scriptedEnv's Step always returns Done=true on the first step and
@@ -690,6 +720,103 @@ func TestEvaluateAllRunsEveryEnvironmentAndKeepsPerEnvironmentOrder(t *testing.T
 		}
 	}
 	assert.Equal(t, want, scores, "each environment evaluates EvalEpisodes episodes, in order, concurrently")
+}
+
+// TestEvaluateSkipsAlreadyResumedEpisodes guards docs/plans/26's
+// evaluation-checkpointing fix (found live 2026-11-19: evaluation had
+// no resume at all, unlike training, so a round stuck restarting
+// mid-evaluation could never make progress past it): resumed episodes
+// must be returned as-is, and only the remainder actually collected
+// from env.
+func TestEvaluateSkipsAlreadyResumedEpisodes(t *testing.T) {
+	env := &scriptedEnv{rewards: []float32{99}}
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	resumed := episodeResults(1, 2)
+
+	results, err := evaluate(context.Background(), env, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, nil)
+	require.NoError(t, err)
+
+	require.Len(t, results, 3)
+	assert.Equal(t, float32(1), results[0].Reward)
+	assert.Equal(t, float32(2), results[1].Reward)
+	assert.Equal(t, float32(99), results[2].Reward, "only the one episode beyond the resumed prefix should actually run")
+	assert.Equal(t, 1, env.served, "env must only be asked for the episodes not already resumed")
+}
+
+// TestEvaluateReportsOnlyFreshEpisodesToOnEpisode guards that onEpisode
+// (the hook a caller persists eval progress through) fires only for
+// genuinely new episodes, with the episode's real index in the full
+// sequence - not reindexed from zero - so a caller's own persisted
+// slots line up with evaluateAll's own indexing.
+func TestEvaluateReportsOnlyFreshEpisodesToOnEpisode(t *testing.T) {
+	env := &scriptedEnv{rewards: []float32{7, 8}}
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	resumed := episodeResults(1)
+
+	type call struct {
+		index  int
+		reward float32
+	}
+	var calls []call
+	_, err := evaluate(context.Background(), env, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, func(episodeIndex int, result EpisodeResult) {
+		calls = append(calls, call{episodeIndex, result.Reward})
+	})
+	require.NoError(t, err)
+
+	require.Len(t, calls, 2)
+	assert.Equal(t, call{1, 7}, calls[0])
+	assert.Equal(t, call{2, 8}, calls[1])
+}
+
+// TestEvaluateTruncatesResumedLongerThanEpisodes guards against a stale
+// resume cache (e.g. left over from a larger -eval-episodes) desyncing
+// evaluateAll's per-environment lengths against the other side, which
+// summarizeRound pairs by index and would otherwise panic on.
+func TestEvaluateTruncatesResumedLongerThanEpisodes(t *testing.T) {
+	env := &scriptedEnv{rewards: []float32{99}}
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	resumed := episodeResults(1, 2, 3, 4, 5)
+
+	results, err := evaluate(context.Background(), env, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, nil)
+	require.NoError(t, err)
+
+	require.Len(t, results, 3)
+	assert.Equal(t, episodeResults(1, 2, 3), results)
+	assert.Equal(t, 0, env.served, "nothing beyond the (truncated) resumed prefix should run")
+}
+
+// TestEvaluateAllPropagatesPerEnvironmentResumeAndCallback checks
+// evaluateAll's own per-environment indexing of resumed/onEpisode: an
+// env with a shorter or missing resume entry than another must still
+// be handled independently and correctly.
+func TestEvaluateAllPropagatesPerEnvironmentResumeAndCallback(t *testing.T) {
+	a := &scriptedEnv{rewards: []float32{100}}
+	b := &scriptedEnv{rewards: []float32{200, 201}}
+	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	resumed := [][]EpisodeResult{episodeResults(1)} // only env 0 has anything resumed
+
+	type call struct {
+		env, episode int
+		reward       float32
+	}
+	var mu sync.Mutex
+	var calls []call
+	scores, err := evaluateAll(context.Background(), []rl.Environment{a, b}, params, 2, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, func(envIndex, episodeIndex int, result EpisodeResult) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call{envIndex, episodeIndex, result.Reward})
+	})
+	require.NoError(t, err)
+
+	require.Len(t, scores, 2)
+	assert.Equal(t, float32(1), scores[0][0].Reward, "env 0's resumed episode must be preserved")
+	assert.Equal(t, float32(100), scores[0][1].Reward)
+	assert.Equal(t, float32(200), scores[1][0].Reward, "env 1 has no resume entry, so both episodes run fresh")
+	assert.Equal(t, float32(201), scores[1][1].Reward)
+
+	require.Len(t, calls, 3, "one onEpisode call per freshly collected episode across both envs")
+	assert.Equal(t, 1, a.served)
+	assert.Equal(t, 2, b.served)
 }
 
 // TestSummarizeRoundPairedStatistics: the paired difference, its standard

@@ -726,6 +726,22 @@ func run(args []string) error {
 		seedTaskOutcomeCounts(state.TaskOutcomes)
 	}
 
+	// evalCheckpointsDir persists each evaluation episode as it
+	// completes within the current round's not-yet-finished Teacher or
+	// Student evaluation phase - see runRecurrentRounds' identical
+	// setup and eval_checkpoints.go for the full story (found live
+	// 2026-11-19: evaluation had no resume at all, unlike training).
+	evalCheckpointsDir := filepath.Join(f.checkpointDir, "eval-checkpoints")
+	pruneStaleEvalCheckpoints(evalCheckpointsDir, startRound)
+	cfg.ResumeTeacherScores = loadEvalEpisodes(evalCheckpointsDir, startRound, leapfrog.EvalTeacher, len(envs), f.evalEpisodes)
+	cfg.ResumeStudentScores = loadEvalEpisodes(evalCheckpointsDir, startRound, leapfrog.EvalStudent, len(envs), f.evalEpisodes)
+	currentRound := startRound
+	cfg.OnEvalEpisode = func(side leapfrog.EvalSide, envIndex, episodeIndex int, result leapfrog.EpisodeResult) {
+		if err := saveEvalEpisode(evalCheckpointsDir, currentRound, side, envIndex, episodeIndex, result); err != nil {
+			log.Printf("  round %d: persisting evaluation episode (env %d, episode %d): %v", currentRound, envIndex, episodeIndex, err)
+		}
+	}
+
 	rngSource = rand.NewPCG(uint64(time.Now().UnixNano()), 0)
 	if state, ok := loadPersistedTrainingState(interimDir); ok && len(state.RNG) > 0 {
 		if err := rngSource.UnmarshalBinary(state.RNG); err != nil {
@@ -801,6 +817,7 @@ func run(args []string) error {
 		metricCurrentRound.Set(float64(round))
 		metricCurrentEpoch.Set(-1)
 		metricEpochTrajectoriesStarted.Set(0)
+		currentRound = round
 
 		if f.seedCandidatesFromArchive {
 			cfg.CandidateSeeds = buildCandidateSeeds(f.checkpointDir, environmentID, teacherParams, f.studentCandidates, lineage.PlainCodec, rng)
@@ -822,6 +839,8 @@ func run(args []string) error {
 		cfg.ResumeStudent = nil
 		cfg.ResumeStudentStartEpoch = 0
 		cfg.ResumeOptimizerState = nil
+		cfg.ResumeTeacherScores = nil
+		cfg.ResumeStudentScores = nil
 		if curriculumPool != nil {
 			newSnapshot := snapshotTaskOutcomeCounts()
 			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
@@ -842,6 +861,11 @@ func run(args []string) error {
 		roundDurationTotal += elapsed.Seconds()
 		metricRoundDurationSecondsLifetimeTotal.Set(roundDurationTotal)
 		recordRoundEvaluation(result)
+		// The round completed (training and both evaluation phases) -
+		// its own eval-checkpoint cache is now fully subsumed by this
+		// win/loss decision, so clear it before the next round's own
+		// cache starts accumulating under a new round number.
+		clearEvalCheckpoints(evalCheckpointsDir, round)
 		if err := saveRoundEvalState(interimDir, result); err != nil {
 			log.Printf("round %d: persisting round-eval state for dashboard restart-survival: %v", round, err)
 		}
@@ -1709,6 +1733,33 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		seedChainTruncationStageCounts(state.ChainTruncationStage)
 		seedTaskOutcomeCounts(state.TaskOutcomes)
 	}
+
+	// evalCheckpointsDir persists each evaluation episode as it
+	// completes within the current round's not-yet-finished Teacher or
+	// Student evaluation phase - the evaluation-phase counterpart to
+	// epochRolloutsDir above. Found live 2026-11-19: evaluation has no
+	// resume at all otherwise, so a round that keeps getting
+	// interrupted mid-evaluation (a crash, a restart request) can never
+	// make it past that phase even once training itself is long done -
+	// see eval_checkpoints.go for the save/load/cleanup mechanics.
+	evalCheckpointsDir := filepath.Join(f.checkpointDir, "eval-checkpoints")
+	pruneStaleEvalCheckpoints(evalCheckpointsDir, startRound)
+	cfg.ResumeTeacherScores = loadEvalEpisodes(evalCheckpointsDir, startRound, leapfrog.EvalTeacher, len(envs), f.evalEpisodes)
+	cfg.ResumeStudentScores = loadEvalEpisodes(evalCheckpointsDir, startRound, leapfrog.EvalStudent, len(envs), f.evalEpisodes)
+	// currentRound, not startRound, is what OnEvalEpisode's closure must
+	// read: it's built once, outside the round loop below, but every
+	// round after the first needs its own episodes saved under its own
+	// round number, not the first round's. The loop keeps this in sync
+	// (see "currentRound = round" there), the same way cfg.OnOptimizerState
+	// above stays correct across rounds by closing over rec, not a
+	// snapshot of rec.Generation.
+	currentRound := startRound
+	cfg.OnEvalEpisode = func(side leapfrog.EvalSide, envIndex, episodeIndex int, result leapfrog.EpisodeResult) {
+		if err := saveEvalEpisode(evalCheckpointsDir, currentRound, side, envIndex, episodeIndex, result); err != nil {
+			log.Printf("  round %d: persisting evaluation episode (env %d, episode %d): %v", currentRound, envIndex, episodeIndex, err)
+		}
+	}
+
 	cfg.OnOptimizerState = func(stats ppo.EpochStats, params *actorcritic.RecurrentParams, optimizer actorcritic.AdamState) {
 		optimizerCopy := optimizer
 		latestOptimizerState = &optimizerCopy
@@ -1793,6 +1844,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		metricCurrentRound.Set(float64(round))
 		metricCurrentEpoch.Set(-1)
 		metricEpochTrajectoriesStarted.Set(0)
+		currentRound = round
 
 		if f.seedCandidatesFromArchive {
 			cfg.CandidateSeeds = buildCandidateSeeds(f.checkpointDir, environmentID, teacherParams, f.studentCandidates, lineage.RecurrentCodec, rng)
@@ -1804,6 +1856,8 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		cfg.ResumeStudent = nil
 		cfg.ResumeOptimizerState = nil
 		cfg.ResumeStudentStartEpoch = 0
+		cfg.ResumeTeacherScores = nil
+		cfg.ResumeStudentScores = nil
 		if curriculumPool != nil {
 			newSnapshot := snapshotTaskOutcomeCounts()
 			lastOutcomeDelta = taskOutcomeDelta(lastOutcomeSnapshot, newSnapshot)
@@ -1824,6 +1878,11 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		roundDurationTotal += elapsed.Seconds()
 		metricRoundDurationSecondsLifetimeTotal.Set(roundDurationTotal)
 		recordRoundEvaluation(result)
+		// The round completed (training and both evaluation phases) -
+		// its own eval-checkpoint cache is now fully subsumed by this
+		// win/loss decision, so clear it before the next round's own
+		// cache starts accumulating under a new round number.
+		clearEvalCheckpoints(evalCheckpointsDir, round)
 		if err := saveRoundEvalState(interimDir, result); err != nil {
 			log.Printf("recurrent round %d: persisting round-eval state: %v", round, err)
 		}

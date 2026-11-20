@@ -374,6 +374,41 @@ type Config[P RecurrentOrNot] struct {
 	// several Round calls without clearing this would resupply a stale
 	// epoch's rollouts to a later one that never asked for them.
 	ResumeRollouts []*ppo.RecurrentRollout
+
+	// OnEvalEpisode, if set, is called once for every evaluation episode
+	// Round's single-candidate path (cfg.StudentCandidates <= 1) completes
+	// during either the Teacher or Student evaluation phase, with that
+	// side, the environment index, the episode index (0-based within
+	// that environment's own Config.EvalEpisodes), and the result - the
+	// evaluation-phase counterpart to OnRolloutCollected, letting a
+	// caller persist progress so a crash partway through evaluation
+	// doesn't force re-running every episode already collected. Found
+	// live 2026-11-19: unlike training, evaluation had no resume at all,
+	// so a round that kept getting interrupted mid-evaluation could
+	// never make it past that phase even though training itself had
+	// long since finished. Not called from roundWithCandidates
+	// (cfg.StudentCandidates > 1) - see ResumeTeacherScores. nil (the
+	// default) costs nothing extra.
+	OnEvalEpisode func(side EvalSide, envIndex, episodeIndex int, result EpisodeResult)
+
+	// ResumeTeacherScores and ResumeStudentScores, if non-nil, supply
+	// already-completed evaluation episodes from an earlier, interrupted
+	// attempt at this exact round - indexed the same way Round's own
+	// returned [][]EpisodeResult is, by environment then episode (a nil
+	// or short entry for env i means "nothing collected yet" or
+	// "continue from here"; an entry longer than Config.EvalEpisodes is
+	// truncated, so a changed EvalEpisodes between attempts can't panic
+	// on a length mismatch against the other side). Round skips
+	// re-running any episode already present and only collects the
+	// remainder - the resume counterpart to OnEvalEpisode. Only read by
+	// Round's single-candidate path, same restriction as OnEvalEpisode.
+	// Both are the zero value (nil) by default, exactly today's "always
+	// run every episode" behavior. Caller-cleared, same convention as
+	// ResumeStudent: Round does not clear these itself, so reusing one
+	// Config across several Round calls without clearing them would
+	// resupply stale episodes to a later round that never asked for them.
+	ResumeTeacherScores [][]EpisodeResult
+	ResumeStudentScores [][]EpisodeResult
 }
 
 // rolloutResumeTrainer is implemented by a trainer that supports
@@ -503,7 +538,7 @@ func Round[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacher
 	if cfg.OnBeforeEvaluation != nil {
 		cfg.OnBeforeEvaluation(EvalTeacher)
 	}
-	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, cfg.ResumeTeacherScores, wrapOnEvalEpisode(cfg.OnEvalEpisode, EvalTeacher))
 	if err != nil {
 		return Result[P]{}, fmt.Errorf("leapfrog: evaluating teacher: %w", err)
 	}
@@ -511,12 +546,28 @@ func Round[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teacher
 	if cfg.OnBeforeEvaluation != nil {
 		cfg.OnBeforeEvaluation(EvalStudent)
 	}
-	studentScores, err := evaluateAll(ctx, envs, studentParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	studentScores, err := evaluateAll(ctx, envs, studentParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, cfg.ResumeStudentScores, wrapOnEvalEpisode(cfg.OnEvalEpisode, EvalStudent))
 	if err != nil {
 		return Result[P]{}, fmt.Errorf("leapfrog: evaluating student: %w", err)
 	}
 
 	return summarizeRound(teacherScores, studentScores, studentParams, cfg), nil
+}
+
+// wrapOnEvalEpisode adapts Config.OnEvalEpisode (which also takes which
+// side is being evaluated) to evaluateAll's own, side-agnostic
+// onEpisode callback shape, fixing side so each call site only has to
+// say which evaluation phase it's in. Returns nil (not a no-op
+// closure) when onEvalEpisode is nil, so evaluateAll's own nil check
+// still short-circuits without the overhead of calling through an
+// empty wrapper every episode.
+func wrapOnEvalEpisode(onEvalEpisode func(side EvalSide, envIndex, episodeIndex int, result EpisodeResult), side EvalSide) func(envIndex, episodeIndex int, result EpisodeResult) {
+	if onEvalEpisode == nil {
+		return nil
+	}
+	return func(envIndex, episodeIndex int, result EpisodeResult) {
+		onEvalEpisode(side, envIndex, episodeIndex, result)
+	}
 }
 
 // Compare evaluates two already-trained params against each other under
@@ -544,7 +595,7 @@ func Compare[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teach
 	if cfg.OnBeforeEvaluation != nil {
 		cfg.OnBeforeEvaluation(EvalTeacher)
 	}
-	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, nil, nil)
 	if err != nil {
 		return Result[P]{}, fmt.Errorf("leapfrog: evaluating teacher: %w", err)
 	}
@@ -552,7 +603,7 @@ func Compare[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, teach
 	if cfg.OnBeforeEvaluation != nil {
 		cfg.OnBeforeEvaluation(EvalStudent)
 	}
-	studentScores, err := evaluateAll(ctx, envs, studentParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	studentScores, err := evaluateAll(ctx, envs, studentParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, nil, nil)
 	if err != nil {
 		return Result[P]{}, fmt.Errorf("leapfrog: evaluating student: %w", err)
 	}
@@ -581,7 +632,7 @@ func roundWithCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Enviro
 	if cfg.OnBeforeEvaluation != nil {
 		cfg.OnBeforeEvaluation(EvalTeacher)
 	}
-	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+	teacherScores, err := evaluateAll(ctx, envs, teacherParams, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, nil, nil)
 	if err != nil {
 		return Result[P]{}, fmt.Errorf("leapfrog: evaluating teacher: %w", err)
 	}
@@ -592,7 +643,7 @@ func roundWithCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Enviro
 		if cfg.OnBeforeEvaluation != nil {
 			cfg.OnBeforeEvaluation(EvalStudent)
 		}
-		candidateScores, err := evaluateAll(ctx, envs, candidate, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng)
+		candidateScores, err := evaluateAll(ctx, envs, candidate, cfg.EvalEpisodes, cfg.EvalEpisodeLen, cfg.EvalGreedy, seams, rng, nil, nil)
 		if err != nil {
 			return Result[P]{}, fmt.Errorf("leapfrog: evaluating student candidate %d: %w", i, err)
 		}
@@ -806,20 +857,34 @@ func TrainStudent[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, 
 
 // evaluate runs episodes episodes of at most episodeLen steps each
 // against env using params, greedily (see Round's doc comment), and
-// returns each episode's total reward in order.
-func evaluate[P RecurrentOrNot](ctx context.Context, env rl.Environment, params P, episodes, episodeLen int, greedy bool, seams Seams[P], rng *rand.Rand) ([]EpisodeResult, error) {
+// returns each episode's total reward in order. resumed supplies
+// already-completed episodes from an earlier, interrupted attempt at
+// this exact evaluation (nil or empty: start from episode 0, exactly
+// as before this parameter existed) - truncated to episodes if longer,
+// so a resume cache left over from a larger Config.EvalEpisodes can't
+// desync evaluateAll's per-environment lengths. Every episode beyond
+// len(resumed) is freshly collected and reported to onEpisode (nil:
+// no-op) as it completes, so a caller can persist it for next time.
+func evaluate[P RecurrentOrNot](ctx context.Context, env rl.Environment, params P, episodes, episodeLen int, greedy bool, seams Seams[P], rng *rand.Rand, resumed []EpisodeResult, onEpisode func(episodeIndex int, result EpisodeResult)) ([]EpisodeResult, error) {
 	actor, err := seams.NewActor(params)
 	if err != nil {
 		return nil, fmt.Errorf("building actor: %w", err)
 	}
+	if len(resumed) > episodes {
+		resumed = resumed[:episodes]
+	}
 
 	results := make([]EpisodeResult, 0, episodes)
-	for range episodes {
+	results = append(results, resumed...)
+	for idx := len(results); idx < episodes; idx++ {
 		result, err := evaluateEpisode(ctx, env, actor, episodeLen, greedy, rng)
 		if err != nil {
 			return nil, err
 		}
 		results = append(results, result)
+		if onEpisode != nil {
+			onEpisode(idx, result)
+		}
 	}
 	return results, nil
 }
@@ -828,14 +893,33 @@ func evaluate[P RecurrentOrNot](ctx context.Context, env rl.Environment, params 
 // own goroutine and its own rng, so nothing is shared but the read-only
 // params) and returns each environment's per-episode results, indexed by
 // environment. A single environment runs inline, exactly as before.
-func evaluateAll[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, params P, episodes, episodeLen int, greedy bool, seams Seams[P], rng *rand.Rand) ([][]EpisodeResult, error) {
+// resumed, if non-nil, supplies already-completed episodes per
+// environment (indexed the same way the return value is; a missing or
+// short entry is simply treated as "nothing yet" / "continue from
+// here" - see evaluate's own doc comment). onEpisode, if non-nil, is
+// called as episode envIndex/episodeIndex completes, letting a caller
+// persist evaluation progress the same way Config.OnRolloutCollected
+// does for training.
+func evaluateAll[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, params P, episodes, episodeLen int, greedy bool, seams Seams[P], rng *rand.Rand, resumed [][]EpisodeResult, onEpisode func(envIndex, episodeIndex int, result EpisodeResult)) ([][]EpisodeResult, error) {
 	rngs := make([]*rand.Rand, len(envs))
 	for i := range envs {
 		rngs[i] = rand.New(rand.NewPCG(rng.Uint64(), uint64(i)))
 	}
+	resumedFor := func(i int) []EpisodeResult {
+		if i < len(resumed) {
+			return resumed[i]
+		}
+		return nil
+	}
+	onEpisodeFor := func(i int) func(int, EpisodeResult) {
+		if onEpisode == nil {
+			return nil
+		}
+		return func(episodeIndex int, result EpisodeResult) { onEpisode(i, episodeIndex, result) }
+	}
 	scores := make([][]EpisodeResult, len(envs))
 	if len(envs) == 1 {
-		s, err := evaluate(ctx, envs[0], params, episodes, episodeLen, greedy, seams, rngs[0])
+		s, err := evaluate(ctx, envs[0], params, episodes, episodeLen, greedy, seams, rngs[0], resumedFor(0), onEpisodeFor(0))
 		if err != nil {
 			return nil, err
 		}
@@ -851,7 +935,7 @@ func evaluateAll[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, p
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			scores[i], errs[i] = evaluate(ctx, envs[i], params, episodes, episodeLen, greedy, seams, rngs[i])
+			scores[i], errs[i] = evaluate(ctx, envs[i], params, episodes, episodeLen, greedy, seams, rngs[i], resumedFor(i), onEpisodeFor(i))
 			if errs[i] != nil {
 				cancel()
 			}
@@ -894,7 +978,7 @@ func Evaluate[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, para
 	if rng == nil {
 		return nil, fmt.Errorf("leapfrog: evaluation rng must not be nil")
 	}
-	return evaluateAll(ctx, envs, params, episodes, episodeLen, greedy, seams, rng)
+	return evaluateAll(ctx, envs, params, episodes, episodeLen, greedy, seams, rng, nil, nil)
 }
 
 // summarizeRound turns both sides' per-environment episode results into
