@@ -83,3 +83,24 @@ func TestArchiveStudentIfBetterOverwritesOnlyWhenStrictlyBetter(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, float32(99), cell.Metadata.BestReturn)
 }
+
+// TestArchiveStudentIfBetterIgnoresNilParams guards the live
+// 2026-11-19 crash: result.StudentParams is nil on a losing round
+// (leapfrog.Round's own "only a winner's params are ever returned"
+// convention), and every caller passes it straight through
+// unconditionally - archiveStudentIfBetter must treat that as "no
+// winner to consider archiving" and do nothing, not panic trying to
+// save a nil *Params.
+func TestArchiveStudentIfBetterIgnoresNilParams(t *testing.T) {
+	dir := t.TempDir()
+	outcomes := map[string]map[string]int{"goto": {"success": 10}}
+
+	assert.NotPanics(t, func() {
+		archiveStudentIfBetter[*actorcritic.Params](dir, nil, outcomes, "mc:test-v1", 5, 10, lineage.PlainCodec)
+	})
+
+	id := archiveCellID(outcomes)
+	_, ok, err := archive.LoadRecord(dir, id)
+	require.NoError(t, err)
+	assert.False(t, ok, "a nil params must never be saved to the archive")
+}

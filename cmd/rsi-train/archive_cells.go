@@ -8,6 +8,7 @@ import (
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/archive"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
 
@@ -79,7 +80,22 @@ func archiveCellID(outcomes map[string]map[string]int) string {
 // nothing in the main teacher/student lineage reads it yet, so a wrong
 // promotion here costs only archive quality, never training correctness.
 // Errors are logged, never returned or fatal, for the same reason.
-func archiveStudentIfBetter[P any](dir string, params P, outcomes map[string]map[string]int, environmentID string, generation int, reward float32, codec lineage.Codec[P]) {
+//
+// params is nil whenever the caller passes a losing round's own
+// result.StudentParams (leapfrog.Round's own convention: only a winning
+// Student's params are ever returned - see Result's doc comment), which
+// is the overwhelmingly common case, not an edge case - crashed live
+// 2026-11-19 (a nil *RecurrentParams reaching actorcritic.Save) on the
+// very first round that ran this path through to a clean loss, since
+// every earlier attempt since this archive code shipped had gotten
+// interrupted before completing. A nil params means "no winner from
+// this round to consider archiving," the same as leapfrog/lineage's own
+// "never record something that didn't win" convention, so this is a
+// silent no-op, not an error.
+func archiveStudentIfBetter[P leapfrog.RecurrentOrNot](dir string, params P, outcomes map[string]map[string]int, environmentID string, generation int, reward float32, codec lineage.Codec[P]) {
+	if params == nil {
+		return
+	}
 	id := archiveCellID(outcomes)
 	existing, ok, err := archive.LoadRecord(dir, id)
 	if err != nil {
