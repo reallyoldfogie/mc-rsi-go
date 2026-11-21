@@ -26,6 +26,14 @@
 
 set -u
 
+# cron runs with a minimal PATH that won't include this host's Go
+# toolchain, which `go tool pprof` below needs. Add known install
+# locations (newest sdk wins) before anything tries to invoke `go`.
+for go_bin_dir in $(ls -d "$HOME"/sdk/go*/bin 2>/dev/null | sort -V) "$HOME/go/bin" /usr/local/go/bin; do
+    [ -x "$go_bin_dir/go" ] && PATH="$go_bin_dir:$PATH"
+done
+export PATH
+
 PORT="${HEAP_SNAPSHOT_PORT:-9401}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${HEAP_SNAPSHOT_DIR:-$REPO_DIR/runs/heap-snapshots}"
@@ -75,27 +83,46 @@ if [ -r "/proc/${pid}/status" ]; then
     [ -n "$hwm_kb" ] && peak_rss_bytes=$((hwm_kb * 1024))
 fi
 
-space_out="$(go tool pprof -top -inuse_space -unit=B -nodecount="$TOP_N" "$snapshot_path" 2>/dev/null)"
-objects_out="$(go tool pprof -top -inuse_objects -nodecount=0 "$snapshot_path" 2>/dev/null)"
+heap_inuse_bytes=""
+heap_inuse_objects=""
+top_n=""
+if ! command -v go >/dev/null 2>&1; then
+    log "error: 'go' not found on PATH (${PATH}) — heap_inuse/top${TOP_N} columns left blank for this row"
+else
+    space_err="$(mktemp)"
+    objects_err="$(mktemp)"
+    space_out="$(go tool pprof -top -inuse_space -unit=B -nodecount="$TOP_N" "$snapshot_path" 2>"$space_err")"
+    objects_out="$(go tool pprof -top -inuse_objects -nodecount=0 "$snapshot_path" 2>"$objects_err")"
+    if [ -s "$space_err" ]; then
+        log "pprof stderr (inuse_space): $(tr '\n' ' ' <"$space_err")"
+    fi
+    if [ -s "$objects_err" ]; then
+        log "pprof stderr (inuse_objects): $(tr '\n' ' ' <"$objects_err")"
+    fi
+    rm -f "$space_err" "$objects_err"
 
-heap_inuse_bytes="$(printf '%s\n' "$space_out" | grep -oP 'of \K[0-9]+(?=B total)' | head -1)"
-heap_inuse_objects="$(printf '%s\n' "$objects_out" | grep -oP 'of \K[0-9]+(?= total)' | head -1)"
+    heap_inuse_bytes="$(printf '%s\n' "$space_out" | grep -oP 'of \K[0-9]+(?=B total)' | head -1)"
+    heap_inuse_objects="$(printf '%s\n' "$objects_out" | grep -oP 'of \K[0-9]+(?= total)' | head -1)"
 
-# Top-N flat inuse_space call sites, packed into one CSV field as
-# "func1=bytes1||func2=bytes2||...", most-to-least (pprof -top is already
-# sorted that way). Function names can embed ';' or '=' (observed in this
-# codebase's generic instantiations), so those are scrubbed first to keep
-# the field unambiguous to split later.
-top_n="$(printf '%s\n' "$space_out" \
-    | sed -n '/^ *flat *flat% *sum% *cum *cum%/,$p' | tail -n +2 \
-    | awk '{
-        flat = $1; sub(/B$/, "", flat);
-        name = "";
-        for (i = 6; i <= NF; i++) { name = name (name == "" ? "" : " ") $i }
-        gsub(/;/, " ", name); gsub(/=/, ":", name);
-        printf "%s=%s||", name, flat
-    }')"
-top_n="${top_n%||}"
+    # Top-N flat inuse_space call sites, packed into one CSV field as
+    # "func1=bytes1||func2=bytes2||...", most-to-least (pprof -top is
+    # already sorted that way). Function names can embed ';' or '='
+    # (observed in this codebase's generic instantiations), so those are
+    # scrubbed first to keep the field unambiguous to split later.
+    top_n="$(printf '%s\n' "$space_out" \
+        | sed -n '/^ *flat *flat% *sum% *cum *cum%/,$p' | tail -n +2 \
+        | awk '{
+            flat = $1; sub(/B$/, "", flat);
+            name = "";
+            for (i = 6; i <= NF; i++) { name = name (name == "" ? "" : " ") $i }
+            gsub(/;/, " ", name); gsub(/=/, ":", name);
+            printf "%s=%s||", name, flat
+        }')"
+    top_n="${top_n%||}"
+    if [ -z "$heap_inuse_bytes" ]; then
+        log "error: couldn't parse heap_inuse total from pprof output (go=$(command -v go))"
+    fi
+fi
 
 if [ ! -f "$SUMMARY_CSV" ]; then
     echo "timestamp,pid,rss_bytes,peak_rss_bytes,heap_inuse_bytes,heap_inuse_objects,top${TOP_N}_inuse_space,snapshot_file" >"$SUMMARY_CSV"
