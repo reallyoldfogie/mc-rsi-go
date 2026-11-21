@@ -111,7 +111,7 @@
       "id": 2,
       "gridPos": {
         "h": 4,
-        "w": 3,
+        "w": 2,
         "x": 3,
         "y": 1
       },
@@ -153,13 +153,13 @@
     },
     {
       "type": "stat",
-      "title": "Current round / epoch",
+      "title": "Current round / epoch / trajectory",
       "description": "The round and Student-training epoch currently in progress. Epoch shows -1 between rounds, before the new round's first epoch completes.",
       "id": 3,
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 6,
+        "w": 2,
+        "x": 5,
         "y": 1
       },
       "datasource": {
@@ -169,13 +169,26 @@
       "targets": [
         {
           "expr": "rsi_current_round",
-          "refId": "A",
-          "legendFormat": "round"
+          "legendFormat": "round",
+          "refId": "A"
         },
         {
           "expr": "rsi_current_epoch",
-          "refId": "B",
-          "legendFormat": "epoch"
+          "legendFormat": "epoch",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "rsi_epoch_trajectories_started",
+          "hide": false,
+          "instant": false,
+          "legendFormat": "Trajectory",
+          "range": true,
+          "refId": "C"
         }
       ],
       "options": {
@@ -197,7 +210,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 10,
+        "x": 7,
         "y": 1
       },
       "datasource": {
@@ -251,7 +264,7 @@
       "gridPos": {
         "h": 4,
         "w": 2,
-        "x": 14,
+        "x": 15,
         "y": 1
       },
       "datasource": {
@@ -298,7 +311,7 @@
       "gridPos": {
         "h": 4,
         "w": 2,
-        "x": 16,
+        "x": 17,
         "y": 1
       },
       "datasource": {
@@ -337,7 +350,7 @@
       "gridPos": {
         "h": 4,
         "w": 2,
-        "x": 18,
+        "x": 19,
         "y": 1
       },
       "datasource": {
@@ -375,8 +388,8 @@
       "id": 6,
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 20,
+        "w": 3,
+        "x": 21,
         "y": 1
       },
       "datasource": {
@@ -618,10 +631,10 @@
       "description": "Mean wall-clock time per completed round (all epochs of Student training plus both sides' evaluation episodes). Honors $lifetime_scope (see its own description): All-time divides rsi_round_duration_seconds_lifetime_total - a restart-surviving Gauge, since Histograms (rsi_round_duration_seconds itself) have no public API to seed their internal sum/count the way a plain Counter's Add does; see cmd/rsi-train/lifetimemetrics.go - by sum(rsi_rounds_total) (also restart-surviving). Selected time range uses increase() over $__range on both the Histogram's own sum and count, same as before.",
       "id": 21,
       "gridPos": {
-        "h": 9,
-        "w": 6,
-        "x": 12,
-        "y": 16
+        "h": 4,
+        "w": 2,
+        "x": 13,
+        "y": 1
       },
       "datasource": {
         "type": "prometheus",
@@ -1678,10 +1691,10 @@
       "description": "Mean wall-clock time per completed Student-training epoch (rsi_epoch_rollout_size trajectories collected plus one PPO update over them). Honors $lifetime_scope, same reasoning as \"Average round duration\" - see its own description. All-time divides rsi_epoch_duration_seconds_lifetime_total by rsi_epochs_total (both restart-surviving).",
       "id": 115,
       "gridPos": {
-        "h": 9,
-        "w": 6,
-        "x": 0,
-        "y": 119
+        "h": 4,
+        "w": 2,
+        "x": 11,
+        "y": 1
       },
       "datasource": {
         "type": "prometheus",
@@ -1755,12 +1768,12 @@
       "type": "timeseries",
       "title": "Episode termination reasons",
       "description": "Environment termination reasons and collector-boundary truncations. A collector_truncation means the rollout limit was reached without the environment returning Done=true.",
-      "id": 114,
+      "id": 131,
       "gridPos": {
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 200
+        "y": 128
       },
       "datasource": {
         "type": "prometheus",
@@ -1805,7 +1818,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 209
+        "y": 137
       },
       "datasource": {
         "type": "prometheus",
@@ -1848,7 +1861,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 220
+        "y": 146
       },
       "id": 117,
       "collapsed": false,
@@ -1863,7 +1876,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 221
+        "y": 147
       },
       "datasource": {
         "type": "prometheus",
@@ -1915,7 +1928,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 221
+        "y": 147
       },
       "datasource": {
         "type": "prometheus",
@@ -1972,7 +1985,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 230
+        "y": 156
       },
       "datasource": {
         "type": "prometheus",
@@ -2027,7 +2040,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 239
+        "y": 165
       },
       "id": 121,
       "collapsed": false,
@@ -2042,7 +2055,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 240
+        "y": 166
       },
       "datasource": {
         "type": "prometheus",
@@ -2085,7 +2098,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 249
+        "y": 175
       },
       "id": 123,
       "collapsed": false,
@@ -2100,7 +2113,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 250
+        "y": 176
       },
       "datasource": {
         "type": "prometheus",
@@ -2137,7 +2150,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 259
+        "y": 185
       },
       "datasource": {
         "type": "prometheus",
@@ -2172,7 +2185,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 268
+        "y": 194
       },
       "id": 126,
       "collapsed": false,
@@ -2187,7 +2200,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 269
+        "y": 195
       },
       "datasource": {
         "type": "prometheus",
@@ -2232,7 +2245,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 277
+        "y": 203
       },
       "datasource": {
         "type": "prometheus",
@@ -2264,7 +2277,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 281
+        "y": 207
       },
       "datasource": {
         "type": "prometheus",
@@ -2290,12 +2303,12 @@
     {
       "type": "row",
       "title": "Failure breakdown",
-      "id": 131,
+      "id": 134,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 286
+        "y": 211
       }
     },
     {
@@ -2307,7 +2320,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 287
+        "y": 212
       },
       "datasource": {
         "type": "prometheus",
@@ -2352,7 +2365,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 287
+        "y": 212
       },
       "datasource": {
         "type": "prometheus",
