@@ -55,12 +55,25 @@ heap_released="$(field HeapReleased)"
 max_rss="$(field MaxRSS)"
 num_gc="$(field NumGC)"
 
-if [ ! -f "$SUMMARY_CSV" ]; then
-    echo "timestamp,heap_alloc_bytes,heap_inuse_bytes,heap_sys_bytes,heap_released_bytes,max_rss_bytes,num_gc,snapshot_file" >"$SUMMARY_CSV"
-fi
-echo "${ts_iso},${heap_alloc},${heap_inuse},${heap_sys},${heap_released},${max_rss},${num_gc},$(basename "$snapshot_path")" >>"$SUMMARY_CSV"
+# PID of whatever process is actually holding the port right now, so a
+# restart between snapshots (new pid, stats reset) is distinguishable from
+# ordinary growth of the same long-lived process.
+pid="$(ss -ltnp 2>/dev/null | grep ":${PORT} " | grep -oP 'pid=\K[0-9]+' | head -1)"
+[ -z "$pid" ] && pid="$(pgrep -f 'bin/rsi-train' | head -1)"
+[ -z "$pid" ] && pid="unknown"
 
-log "ok: alloc=${heap_alloc} inuse=${heap_inuse} sys=${heap_sys} max_rss=${max_rss} -> $(basename "$snapshot_path")"
+if [ ! -f "$SUMMARY_CSV" ]; then
+    echo "timestamp,pid,heap_alloc_bytes,heap_inuse_bytes,heap_sys_bytes,heap_released_bytes,max_rss_bytes,num_gc,snapshot_file" >"$SUMMARY_CSV"
+fi
+
+prev_pid="$(tail -n1 "$SUMMARY_CSV" | cut -d, -f2)"
+if [ -n "$prev_pid" ] && [ "$prev_pid" != "pid" ] && [ "$prev_pid" != "$pid" ]; then
+    log "restart detected: pid changed ${prev_pid} -> ${pid}"
+fi
+
+echo "${ts_iso},${pid},${heap_alloc},${heap_inuse},${heap_sys},${heap_released},${max_rss},${num_gc},$(basename "$snapshot_path")" >>"$SUMMARY_CSV"
+
+log "ok: pid=${pid} alloc=${heap_alloc} inuse=${heap_inuse} sys=${heap_sys} max_rss=${max_rss} -> $(basename "$snapshot_path")"
 
 # Prune old binary snapshots so disk doesn't grow forever; summary.csv (one
 # line per hour, kept indefinitely) is what the long-term trend comes from.
