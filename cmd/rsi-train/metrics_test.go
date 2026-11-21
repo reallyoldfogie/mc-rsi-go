@@ -313,7 +313,37 @@ func TestInstrumentedEnvironmentRecordsResetFailure(t *testing.T) {
 	require.Error(t, err)
 
 	body := gatherMetrics(t)
-	require.Contains(t, body, `rsi_reset_failures_total{task="`+task+`"}`)
+	require.Contains(t, body, `rsi_reset_failures_total{reason="other",task="`+task+`"}`)
+}
+
+// TestInstrumentedEnvironmentLabelsResetFailureConnectionLost and
+// TestInstrumentedEnvironmentStepErrorReasonDefaultsToOtherWithoutAHook
+// cover failureReason's own two branches directly, without needing a live
+// models.Agent - connectionLost is just a func() bool hook, set by
+// reconnectingEnvironment in production (reconnecting_env.go) but trivial
+// to fake here.
+func TestInstrumentedEnvironmentLabelsResetFailureConnectionLost(t *testing.T) {
+	task := "metrics-test-connection-lost"
+	env := &instrumentedEnvironment{
+		env:            &resetErrorEnvironment{},
+		task:           task,
+		connectionLost: func() bool { return true },
+	}
+	_, err := env.Reset(context.Background())
+	require.Error(t, err)
+
+	body := gatherMetrics(t)
+	require.Contains(t, body, `rsi_reset_failures_total{reason="connection_lost",task="`+task+`"}`)
+}
+
+func TestInstrumentedEnvironmentStepErrorReasonDefaultsToOtherWithoutAHook(t *testing.T) {
+	task := "metrics-test-step-error-reason"
+	env := &instrumentedEnvironment{env: &stepErrorEnvironment{}, task: task}
+	_, err := env.Step(context.Background(), 0)
+	require.Error(t, err)
+
+	body := gatherMetrics(t)
+	require.Contains(t, body, `rsi_step_errors_total{reason="other",task="`+task+`"}`)
 }
 
 // TestInstrumentedEnvironmentResetRetriesOnFailureThenSucceeds verifies the

@@ -125,7 +125,7 @@ type reconnectingEnvironment struct {
 }
 
 func newReconnectingEnvironment(inst *instrumentedEnvironment, agent models.Agent, username string, reconnectFn func(context.Context) (connectedEnvironment, error), updateDashboardAgent func(models.Agent), stop context.CancelFunc, tracker *agentExitTracker) *reconnectingEnvironment {
-	return &reconnectingEnvironment{
+	e := &reconnectingEnvironment{
 		instrumentedEnvironment: inst,
 		agent:                   agent,
 		username:                username,
@@ -134,6 +134,13 @@ func newReconnectingEnvironment(inst *instrumentedEnvironment, agent models.Agen
 		stop:                    stop,
 		tracker:                 tracker,
 	}
+	// instrumentedEnvironment's own Reset/Step failure-counting borrows
+	// this wrapper's connectionLost check for its "reason" label (see
+	// instrumentedEnvironment.connectionLost's own doc comment) - wired
+	// here, in the one place a reconnectingEnvironment is ever built,
+	// rather than leaving every call site responsible for remembering it.
+	inst.connectionLost = e.connectionLost
+	return e
 }
 
 func (e *reconnectingEnvironment) Step(ctx context.Context, action rl.Action) (rl.StepResult, error) {

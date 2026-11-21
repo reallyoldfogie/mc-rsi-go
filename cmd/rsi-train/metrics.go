@@ -325,15 +325,25 @@ var (
 		Help: "Environment steps taken during training episodes, by task.",
 	}, []string{"task"})
 
+	// reason is "connection_lost" when instrumentedEnvironment.connectionLost
+	// (set by reconnectingEnvironment, see its own doc comment) says this
+	// agent's own connection was the cause, "other" for everything else
+	// (a real environment error - a container operation timing out, a bad
+	// action, an rlenv bug). A connection_lost failure very often gets
+	// reconnected and retried successfully right after being counted here
+	// (see reconnectingEnvironment.recoverFromDisconnect) - these two
+	// counters record every failed ATTEMPT, not every failed episode/step,
+	// so a non-zero connection_lost count does not by itself mean training
+	// actually lost ground.
 	metricResetFailuresTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "rsi_reset_failures_total",
-		Help: "Environment reset failures, by task.",
-	}, []string{"task"})
+		Help: "Failed attempts to reset (start a new episode on) an environment, by task and reason (connection_lost vs other). instrumentedEnvironment.Reset retries up to resetRetries+1 times internally, so one troublesome reset can account for several of these before it either succeeds or gives up.",
+	}, []string{"task", "reason"})
 
 	metricStepErrorsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "rsi_step_errors_total",
-		Help: "Environment step failures, by task.",
-	}, []string{"task"})
+		Help: "Failed attempts to take one in-episode step, by task and reason (connection_lost vs other). Unlike Reset, instrumentedEnvironment.Step does not retry internally - each one is a single failed call, immediately returned.",
+	}, []string{"task", "reason"})
 
 	// Buckets are scaled for a single environment step (network round-trip
 	// plus in-game action time, e.g. a mine/craft tick wait), not a whole
@@ -613,6 +623,17 @@ type instrumentedEnvironment struct {
 	registry *agentRegistry
 	index    int
 
+	// connectionLost classifies a Reset/Step failure for
+	// metricResetFailuresTotal/metricStepErrorsTotal's "reason" label. Set
+	// by reconnectingEnvironment (cmd/rsi-train/reconnecting_env.go) to its
+	// own connectionLost method - instrumentedEnvironment itself only
+	// holds a health provider, not the live models.Agent a connection-loss
+	// check needs, so this is the one piece of that distinction it borrows
+	// from its wrapper rather than duplicating. nil wherever nothing wires
+	// it up (a bare instrumentedEnvironment, as competition mode still
+	// uses), in which case every failure reports "other".
+	connectionLost func() bool
+
 	// actionMask is the mask presented immediately before the next Step. The
 	// PPO sampler asks for this through ActionMask before choosing its action;
 	// retaining it lets Step attribute the chosen action to the mask that
@@ -622,6 +643,16 @@ type instrumentedEnvironment struct {
 	evaluationActive      bool
 	evaluationEpisodes    int
 	evaluationCompletions int
+}
+
+// failureReason is metricResetFailuresTotal/metricStepErrorsTotal's
+// "reason" label for whichever failure the caller just hit - see
+// connectionLost's own doc comment for what it can and can't tell.
+func (e *instrumentedEnvironment) failureReason() string {
+	if e.connectionLost != nil && e.connectionLost() {
+		return "connection_lost"
+	}
+	return "other"
 }
 
 func (e *instrumentedEnvironment) replaceAgentEnvironment(env rl.Environment, health models.HealthProvider, task func() string, goal func() string, target func() ([3]float64, bool)) {
@@ -878,7 +909,7 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 		if err == nil {
 			break
 		}
-		metricResetFailuresTotal.WithLabelValues(task).Inc()
+		metricResetFailuresTotal.WithLabelValues(task, e.failureReason()).Inc()
 		if attempt < resetRetries {
 			log.Printf("instrumentedEnvironment: Reset attempt %d/%d failed (%v), retrying with a fresh task draw", attempt+1, resetRetries+1, err)
 		}
@@ -936,7 +967,7 @@ func (e *instrumentedEnvironment) Step(ctx context.Context, action rl.Action) (r
 	result, err := e.env.Step(ctx, action)
 	metricStepDurationSeconds.WithLabelValues(task).Observe(time.Since(start).Seconds())
 	if err != nil {
-		metricStepErrorsTotal.WithLabelValues(task).Inc()
+		metricStepErrorsTotal.WithLabelValues(task, e.failureReason()).Inc()
 		return result, err
 	}
 	metricEpisodeStepsTotal.WithLabelValues(task).Inc()

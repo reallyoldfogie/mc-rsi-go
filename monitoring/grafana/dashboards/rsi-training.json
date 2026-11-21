@@ -1018,7 +1018,7 @@
     {
       "type": "stat",
       "title": "Reset failures",
-      "description": "sum(increase(rsi_reset_failures_total[$__range])) \u2014 environment reset failures during the selected dashboard range.",
+      "description": "Failed attempts to reset (start a new episode on) an environment. instrumentedEnvironment.Reset retries internally up to 6 times before giving up, so one troublesome reset can account for several of these before it either succeeds or the whole attempt fails - this is a count of failed ATTEMPTS, not failed episodes. See \"Reset/Step failures by reason\" below for the connection_lost/other split: a connection_lost failure is very often reconnected and retried successfully right after being counted here (reconnectingEnvironment, cmd/rsi-train/reconnecting_env.go), so a non-zero count here does not by itself mean training lost ground - a sustained climb in \"other\" is the more concerning signal.",
       "id": 33,
       "gridPos": {
         "h": 8,
@@ -1073,7 +1073,7 @@
     {
       "type": "stat",
       "title": "Step errors",
-      "description": "sum(increase(rsi_step_errors_total[$__range])) \u2014 environment step failures during the selected dashboard range.",
+      "description": "Failed attempts to take one in-episode step (move, mine, craft, place, ...). Unlike Reset, instrumentedEnvironment.Step does not retry internally - each one is a single failed call, returned immediately. See \"Reset/Step failures by reason\" below for the connection_lost/other split: a connection_lost failure is very often reconnected and retried successfully right after being counted here (reconnectingEnvironment, cmd/rsi-train/reconnecting_env.go), so a non-zero count here does not by itself mean training lost ground - a sustained climb in \"other\" is the more concerning signal.",
       "id": 34,
       "gridPos": {
         "h": 8,
@@ -2285,6 +2285,107 @@
         },
         "orientation": "horizontal",
         "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "row",
+      "title": "Failure breakdown",
+      "id": 131,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 286
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Reset failures by reason",
+      "description": "The \"Reset failures\" stat panel above, broken down by reason and task: connection_lost (this agent's own connection died - see reconnectingEnvironment.connectionLost, cmd/rsi-train/reconnecting_env.go) vs other (a real environment error - a container operation timing out, a bad action, an rlenv bug). A connection_lost spike that doesn't escalate to a full restart (see the Process panel and train.log's own \"reconnected on attempt\" lines) is expected and recovers on its own; a climb in \"other\" is the one worth actually investigating.",
+      "id": 132,
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 287
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(rsi_reset_failures_total[10m])) by (reason, task)",
+          "refId": "A",
+          "legendFormat": "{{reason}} / {{task}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "sortBy": "Last",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Step errors by reason",
+      "description": "The \"Step errors\" stat panel above, broken down by reason and task: connection_lost (this agent's own connection died - see reconnectingEnvironment.connectionLost, cmd/rsi-train/reconnecting_env.go) vs other (a real environment error - a container operation timing out, a bad action, an rlenv bug). A connection_lost spike that doesn't escalate to a full restart (see the Process panel and train.log's own \"reconnected on attempt\" lines) is expected and recovers on its own; a climb in \"other\" is the one worth actually investigating.",
+      "id": 133,
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 287
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(rsi_step_errors_total[10m])) by (reason, task)",
+          "refId": "A",
+          "legendFormat": "{{reason}} / {{task}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "sortBy": "Last",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
       }
     }
   ],
