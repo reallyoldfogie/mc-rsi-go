@@ -13,14 +13,14 @@
 #   HEAP_SNAPSHOT_PORT     pprof port (default 9401)
 #   HEAP_SNAPSHOT_DIR      where snapshots+summary.csv land
 #                          (default <repo>/runs/heap-snapshots)
-#   HEAP_SNAPSHOT_KEEP_DAYS how long to keep .pb.gz snapshots (default 14)
+#   HEAP_SNAPSHOT_KEEP_DAYS how long to keep .pb.gz snapshots (default 2)
 
 set -u
 
 PORT="${HEAP_SNAPSHOT_PORT:-9401}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${HEAP_SNAPSHOT_DIR:-$REPO_DIR/runs/heap-snapshots}"
-KEEP_DAYS="${HEAP_SNAPSHOT_KEEP_DAYS:-14}"
+KEEP_DAYS="${HEAP_SNAPSHOT_KEEP_DAYS:-2}"
 SUMMARY_CSV="$OUT_DIR/summary.csv"
 LOG_FILE="$OUT_DIR/snapshot.log"
 
