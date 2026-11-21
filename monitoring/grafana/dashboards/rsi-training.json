@@ -1710,6 +1710,49 @@
     },
     {
       "type": "timeseries",
+      "title": "Average epoch duration over time",
+      "description": "The same ratio as the \"Average epoch duration\" stat panel next to it (rsi_epoch_duration_seconds_sum / rsi_epoch_duration_seconds_count), but as a trend rather than a single current number - smoothed over $__rate_interval so sparse epoch completions (one every several minutes) still produce a readable line. Not scoped by $lifetime_scope: a trend is inherently about how the value moves across the dashboard's own time range, not an all-time total.",
+      "id": 130,
+      "gridPos": {
+        "h": 9,
+        "w": 18,
+        "x": 6,
+        "y": 119
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(rsi_epoch_duration_seconds_sum[$__rate_interval])) / sum(rate(rsi_epoch_duration_seconds_count[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "avg epoch duration"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
       "title": "Episode termination reasons",
       "description": "Environment termination reasons and collector-boundary truncations. A collector_truncation means the rollout limit was reached without the environment returning Done=true.",
       "id": 114,

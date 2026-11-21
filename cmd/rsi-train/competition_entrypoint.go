@@ -75,7 +75,7 @@ func runCompetition(f flags) error {
 		competitorID := competitor.ID
 		username := c.username
 		agents.addCompetition(c.username, c.agent, cfg.RunID, competitor.ID, competitor.DisplayName, competitioncfg.EnvironmentID(competitor))
-		watchForUnexpectedExitWithPolicy(ctx, stop, c, false, func() {
+		watchForUnexpectedExit(ctx, c, func() {
 			competitionMetrics.AgentExited(competitorID, username, "connection_lost")
 		})
 		connected[i].env = &instrumentedEnvironment{

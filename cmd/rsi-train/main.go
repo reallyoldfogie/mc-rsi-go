@@ -430,14 +430,16 @@ func run(args []string) error {
 			closeConnectedAgent(c.agent)
 		}
 	}()
-	// A live bot session can end on its own (e.g. the .agentStop file)
-	// independent of this process's own signal handling — treat that the
-	// same as SIGINT/SIGTERM, mirroring mc-agent's own cmd/rl-train. Any
-	// one of the N sessions ending stops the whole run, matching how a
-	// single-environment run already stops on its one session ending.
-	for _, c := range connected {
-		watchForUnexpectedExit(ctx, stop, c)
-	}
+	// A live bot session can end on its own (e.g. the .agentStop file,
+	// a dropped connection, a vanilla anti-cheat kick) independent of
+	// this process's own signal handling. Each connectedEnvironment
+	// below is wrapped in a reconnectingEnvironment, which reconnects
+	// just that one agent in place instead of stopping the whole run -
+	// see its own doc comment for why, and exitTracker's for when a
+	// batch of near-simultaneous exits escalates to a full restart
+	// anyway rather than racing N individual reconnects that are all
+	// likely doomed for the same underlying reason.
+	exitTracker := newAgentExitTracker(len(connected), trainingExitTrackerWindow)
 
 	envs := make([]rl.Environment, len(connected))
 	episodeTask := "curriculum"
@@ -446,7 +448,9 @@ func run(args []string) error {
 	}
 	for i, c := range connected {
 		agents.add(c.username, c.agent)
-		envs[i] = &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: i}
+		index := i
+		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: i}
+		envs[i] = newReconnectingEnvironment(inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker)
 	}
 	if state, ok := loadPersistedTrainingState(f.checkpointDir + "/interim"); ok && len(state.Environments) > 0 {
 		if err := restoreEnvironmentStates(envs, state.Environments); err != nil {
@@ -481,7 +485,7 @@ func run(args []string) error {
 	// *actorcritic.RecurrentParams instead.
 	if trainerSettings.RecurrentChunkLen > 0 {
 		return runRecurrentRounds(ctx, stop, f, trainerSettings, connected, envs, environmentID, restartReq,
-			envCountReq, envConfirmer, mcSettings, sharedOriginBase, curriculumPool, episodeTask, agents, exporter)
+			envCountReq, envConfirmer, mcSettings, sharedOriginBase, curriculumPool, episodeTask, agents, exporter, exitTracker)
 	}
 
 	teacherParams, rec, err := loadOrInitTeacher(f.checkpointDir, environmentID, envs[0].ObservationSize(), trainerSettings.HiddenSize, envs[0].ActionSpace(), f.hiddenLayers)
@@ -794,7 +798,7 @@ func run(args []string) error {
 				mcSettings, f.autoResetOrigin, f.sharedServer, f.sharedServerSeparationChunks,
 				curriculumPool, f.packetLogDir(),
 				f.episodeLimits(),
-				episodeTask, agents, &sharedOriginBase)
+				episodeTask, agents, &sharedOriginBase, exitTracker)
 			if rcErr != nil {
 				log.Printf("round %d: scaling to %d parallel envs failed, continuing with %d: %v", round, n, len(connected), rcErr)
 			} else {
@@ -1537,7 +1541,7 @@ func loadOrInitTeacherRecurrent(checkpointDir, environmentID string, observation
 // paired evaluation reseeding, recovery cleanup, and model-aware export.
 // The model JSON remains additive and uses cRL-go's recurrent codec; the
 // continuation sidecar is optional so older weights-only saves remain valid.
-func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, trainerSettings crlconfig.Settings, connected []connectedEnvironment, envs []rl.Environment, environmentID string, restartReq *restartRequest, envCountReq *envCountRequest, envConfirmer *parallelEnvsConfirmer, mcSettings mcconfig.Settings, sharedOriginBase [3]float64, curriculumPool *curriculum.Pool, episodeTask string, agents *agentRegistry, exporter *checkpointExporter) error {
+func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, trainerSettings crlconfig.Settings, connected []connectedEnvironment, envs []rl.Environment, environmentID string, restartReq *restartRequest, envCountReq *envCountRequest, envConfirmer *parallelEnvsConfirmer, mcSettings mcconfig.Settings, sharedOriginBase [3]float64, curriculumPool *curriculum.Pool, episodeTask string, agents *agentRegistry, exporter *checkpointExporter, exitTracker *agentExitTracker) error {
 	log.Printf("recurrent mode: running with %d environments; scaling is applied between rounds", len(envs))
 
 	teacherParams, rec, err := loadOrInitTeacherRecurrent(f.checkpointDir, environmentID, envs[0].ObservationSize(), trainerSettings.HiddenSize, envs[0].ActionSpace(), f.hiddenLayers)
@@ -1834,7 +1838,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		if n, ok := envCountReq.take(); ok {
 			newConnected, newEnvs, rcErr := reconcileEnvCount(ctx, stop, connected, envs, n,
 				mcSettings, f.autoResetOrigin, f.sharedServer, f.sharedServerSeparationChunks,
-				curriculumPool, f.packetLogDir(), f.episodeLimits(), episodeTask, agents, &sharedOriginBase)
+				curriculumPool, f.packetLogDir(), f.episodeLimits(), episodeTask, agents, &sharedOriginBase, exitTracker)
 			if rcErr != nil {
 				log.Printf("recurrent round %d: scaling to %d parallel envs failed, continuing with %d: %v", round, n, len(connected), rcErr)
 			} else {
@@ -2501,8 +2505,12 @@ type connectedEnvironment struct {
 	// it must return without stopping the whole run. Always non-nil.
 	stopWatch chan struct{}
 	// reconnect rebuilds this environment's bot and RL wrapper after a
-	// recoverable connection loss. It is competition-only; normal training
-	// retains its existing fail-fast lifecycle.
+	// recoverable connection loss. Used by both competition
+	// (liveCompetitionSession.reconnectIfNeeded) and normal training
+	// (reconnectingEnvironment, cmd/rsi-train/reconnecting_env.go) - each
+	// wraps a different unit of recovery (a whole per-competitor session
+	// vs. just this one env's Step/Reset), but both reconnect in place
+	// rather than stopping anything over one bot's dead connection.
 	reconnect func(context.Context) (connectedEnvironment, error)
 	// updateDashboardAgent swaps the live agent behind the stable dashboard
 	// identity after reconnecting.
@@ -2833,10 +2841,11 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 // len(connected).
 //
 // Closing an excess environment closes its stopWatch first (see that
-// field's own doc comment) so watchForUnexpectedExit's watcher for it
-// exits quietly instead of treating the close as an unexpected session
-// end and stopping the whole run.
-func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected []connectedEnvironment, envs []rl.Environment, n int, base mcconfig.Settings, autoResetOrigin, sharedServer bool, separationChunks int, curriculumPool *curriculum.Pool, trainingDataDir string, limits episodeLimits, episodeTask string, agents *agentRegistry, sharedOriginBase *[3]float64) ([]connectedEnvironment, []rl.Environment, error) {
+// field's own doc comment) - training itself no longer watches it (see
+// watchForUnexpectedExit's own doc comment), but closing it here still
+// keeps connectedEnvironment's own lifecycle invariant intact for
+// anything else that might select on it, competition's own use included.
+func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected []connectedEnvironment, envs []rl.Environment, n int, base mcconfig.Settings, autoResetOrigin, sharedServer bool, separationChunks int, curriculumPool *curriculum.Pool, trainingDataDir string, limits episodeLimits, episodeTask string, agents *agentRegistry, sharedOriginBase *[3]float64, exitTracker *agentExitTracker) ([]connectedEnvironment, []rl.Environment, error) {
 	current := len(connected)
 	if n == current {
 		return connected, envs, nil
@@ -2851,6 +2860,7 @@ func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected [
 			closeConnectedAgent(connected[i].agent)
 		}
 		agents.truncate(n)
+		exitTracker.setTotal(n)
 		return connected[:n], envs[:n], nil
 	}
 
@@ -2859,29 +2869,26 @@ func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected [
 		return connected, envs, fmt.Errorf("connecting %d additional environment(s): %w", n-current, err)
 	}
 	for _, c := range added {
-		watchForUnexpectedExit(ctx, stop, c)
 		index := len(connected)
 		agents.add(c.username, c.agent)
 		connected = append(connected, c)
-		envs = append(envs, &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: index})
+		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: index}
+		envs = append(envs, newReconnectingEnvironment(inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker))
 	}
+	exitTracker.setTotal(len(connected))
 	return connected, envs, nil
 }
 
-// watchForUnexpectedExit starts the background watcher that treats c's
+// watchForUnexpectedExit starts the background watcher that notices c's
 // live bot session ending on its own (e.g. the .agentStop file, a
-// dropped connection) the same as SIGINT/SIGTERM — stopping the whole
-// run — unless c.stopWatch is closed first, which marks the exit as
-// intentional (see reconcileEnvCount's scale-down path, the only place
-// that happens). Safe to call for every connectedEnvironment, including
-// ones added well after startup.
-func watchForUnexpectedExit(ctx context.Context, stop context.CancelFunc, c connectedEnvironment, onExit ...func()) {
-	watchForUnexpectedExitWithPolicy(ctx, stop, c, true, onExit...)
-}
-
-// watchForUnexpectedExitWithPolicy keeps normal training fail-fast, while
-// competition mode can scope a genuine connection failure to its competitor.
-func watchForUnexpectedExitWithPolicy(ctx context.Context, stop context.CancelFunc, c connectedEnvironment, stopRun bool, onExit ...func()) {
+// dropped connection) - competition-only now: training handles this
+// itself via reconnectingEnvironment (see its own doc comment), which
+// reacts to a dead connection synchronously from inside Step/Reset
+// rather than needing a separate watcher goroutine racing against it.
+// Exits quietly, without calling onExit, if c.stopWatch is closed first,
+// which marks the exit as intentional (see reconcileEnvCount's
+// scale-down path, the only place that happens).
+func watchForUnexpectedExit(ctx context.Context, c connectedEnvironment, onExit ...func()) {
 	done := c.agent.Done()
 	if done == nil {
 		return
@@ -2894,9 +2901,6 @@ func watchForUnexpectedExitWithPolicy(ctx context.Context, stop context.CancelFu
 			log.Printf("training agent exited unexpectedly: username=%s context_err=%v", c.username, ctx.Err())
 			if len(onExit) > 0 && onExit[0] != nil {
 				onExit[0]()
-			}
-			if stopRun {
-				stop()
 			}
 		}
 	}()
