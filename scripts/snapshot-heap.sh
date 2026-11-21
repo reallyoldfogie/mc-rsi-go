@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# Takes an hourly heap snapshot of a running rsi-train process via its
+# Takes a periodic heap snapshot of a running rsi-train process via its
 # net/http/pprof endpoint, so memory growth can be tracked over days
 # without needing Claude Code (or anything else) running to trigger it.
 # Meant to be driven by cron, not by hand:
 #
 #   crontab -l   # confirm the installed line
-#   0 * * * * /home/reallyoldfogie/src/github.com/reallyoldfogie/mc-rsi-trainer/scripts/snapshot-heap.sh
+#   */10 * * * * /home/reallyoldfogie/src/github.com/reallyoldfogie/mc-rsi-trainer/scripts/snapshot-heap.sh
 #
 # If rsi-train isn't up (port closed), this exits 0 quietly rather than
-# spamming cron's mail/log with failures every hour.
+# spamming cron's mail/log with failures every run.
 #
-#   HEAP_SNAPSHOT_PORT     pprof port (default 9401)
-#   HEAP_SNAPSHOT_DIR      where snapshots+summary.csv land
-#                          (default <repo>/runs/heap-snapshots)
+# Deliberately makes exactly one HTTP request per snapshot (the binary
+# /debug/pprof/heap profile, not the legacy ?debug=1 text dump): fetching
+# scalar stats and the profile as two separate requests let them drift
+# apart during fast-moving spikes, since each is its own point-in-time
+# snapshot. Everything in summary.csv below is instead derived either from
+# that one fetched file (via `go tool pprof`, run locally against the
+# already-downloaded bytes — free of network timing) or from /proc for the
+# pid found holding the port (also a local, essentially-instantaneous read).
+#
+#   HEAP_SNAPSHOT_PORT      pprof port (default 9401)
+#   HEAP_SNAPSHOT_DIR       where snapshots+summary.csv land
+#                           (default <repo>/runs/heap-snapshots)
 #   HEAP_SNAPSHOT_KEEP_DAYS how long to keep .pb.gz snapshots (default 2)
 
 set -u
@@ -23,6 +32,7 @@ OUT_DIR="${HEAP_SNAPSHOT_DIR:-$REPO_DIR/runs/heap-snapshots}"
 KEEP_DAYS="${HEAP_SNAPSHOT_KEEP_DAYS:-2}"
 SUMMARY_CSV="$OUT_DIR/summary.csv"
 LOG_FILE="$OUT_DIR/snapshot.log"
+TOP_N=10
 
 mkdir -p "$OUT_DIR"
 
@@ -31,39 +41,64 @@ ts_iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 log() { echo "[$ts_iso] $*" >>"$LOG_FILE"; }
 
-debug_out="$(curl -s --max-time 10 "http://127.0.0.1:${PORT}/debug/pprof/heap?debug=1")"
-if [ -z "$debug_out" ]; then
+# pid of whatever's actually holding the port, so a restart (new pid, stats
+# reset) is distinguishable from growth of the same long-lived process.
+pid="$(ss -ltnp 2>/dev/null | grep ":${PORT} " | grep -oP 'pid=\K[0-9]+' | head -1)"
+[ -z "$pid" ] && pid="$(pgrep -x rsi-train | head -1)"
+
+if [ -z "$pid" ]; then
     log "skip: nothing listening on :${PORT} (trainer not running?)"
     exit 0
 fi
 
 snapshot_path="$OUT_DIR/heap-${ts_file}.pb.gz"
 if ! curl -s --max-time 30 -o "$snapshot_path" "http://127.0.0.1:${PORT}/debug/pprof/heap"; then
-    log "error: failed to fetch binary heap profile"
+    log "error: failed to fetch heap profile"
+    rm -f "$snapshot_path"
+    exit 1
+fi
+if [ ! -s "$snapshot_path" ]; then
+    log "error: heap profile fetch returned empty body"
     rm -f "$snapshot_path"
     exit 1
 fi
 
-field() {
-    printf '%s\n' "$debug_out" | grep -m1 "^# $1 = " | sed -E "s/^# $1 = //"
-}
+# Peak/current RSS for this pid, read locally (no network round trip, so no
+# skew against the profile fetch above beyond normal process scheduling
+# jitter).
+rss_bytes=""
+peak_rss_bytes=""
+if [ -r "/proc/${pid}/status" ]; then
+    rss_kb="$(grep -m1 '^VmRSS:' "/proc/${pid}/status" | grep -oP '[0-9]+')"
+    hwm_kb="$(grep -m1 '^VmHWM:' "/proc/${pid}/status" | grep -oP '[0-9]+')"
+    [ -n "$rss_kb" ] && rss_bytes=$((rss_kb * 1024))
+    [ -n "$hwm_kb" ] && peak_rss_bytes=$((hwm_kb * 1024))
+fi
 
-heap_alloc="$(field HeapAlloc)"
-heap_inuse="$(field HeapInuse)"
-heap_sys="$(field HeapSys)"
-heap_released="$(field HeapReleased)"
-max_rss="$(field MaxRSS)"
-num_gc="$(field NumGC)"
+space_out="$(go tool pprof -top -inuse_space -unit=B -nodecount="$TOP_N" "$snapshot_path" 2>/dev/null)"
+objects_out="$(go tool pprof -top -inuse_objects -nodecount=0 "$snapshot_path" 2>/dev/null)"
 
-# PID of whatever process is actually holding the port right now, so a
-# restart between snapshots (new pid, stats reset) is distinguishable from
-# ordinary growth of the same long-lived process.
-pid="$(ss -ltnp 2>/dev/null | grep ":${PORT} " | grep -oP 'pid=\K[0-9]+' | head -1)"
-[ -z "$pid" ] && pid="$(pgrep -f 'bin/rsi-train' | head -1)"
-[ -z "$pid" ] && pid="unknown"
+heap_inuse_bytes="$(printf '%s\n' "$space_out" | grep -oP 'of \K[0-9]+(?=B total)' | head -1)"
+heap_inuse_objects="$(printf '%s\n' "$objects_out" | grep -oP 'of \K[0-9]+(?= total)' | head -1)"
+
+# Top-N flat inuse_space call sites, packed into one CSV field as
+# "func1=bytes1||func2=bytes2||...", most-to-least (pprof -top is already
+# sorted that way). Function names can embed ';' or '=' (observed in this
+# codebase's generic instantiations), so those are scrubbed first to keep
+# the field unambiguous to split later.
+top_n="$(printf '%s\n' "$space_out" \
+    | sed -n '/^ *flat *flat% *sum% *cum *cum%/,$p' | tail -n +2 \
+    | awk '{
+        flat = $1; sub(/B$/, "", flat);
+        name = "";
+        for (i = 6; i <= NF; i++) { name = name (name == "" ? "" : " ") $i }
+        gsub(/;/, " ", name); gsub(/=/, ":", name);
+        printf "%s=%s||", name, flat
+    }')"
+top_n="${top_n%||}"
 
 if [ ! -f "$SUMMARY_CSV" ]; then
-    echo "timestamp,pid,heap_alloc_bytes,heap_inuse_bytes,heap_sys_bytes,heap_released_bytes,max_rss_bytes,num_gc,snapshot_file" >"$SUMMARY_CSV"
+    echo "timestamp,pid,rss_bytes,peak_rss_bytes,heap_inuse_bytes,heap_inuse_objects,top${TOP_N}_inuse_space,snapshot_file" >"$SUMMARY_CSV"
 fi
 
 prev_pid="$(tail -n1 "$SUMMARY_CSV" | cut -d, -f2)"
@@ -71,10 +106,10 @@ if [ -n "$prev_pid" ] && [ "$prev_pid" != "pid" ] && [ "$prev_pid" != "$pid" ]; 
     log "restart detected: pid changed ${prev_pid} -> ${pid}"
 fi
 
-echo "${ts_iso},${pid},${heap_alloc},${heap_inuse},${heap_sys},${heap_released},${max_rss},${num_gc},$(basename "$snapshot_path")" >>"$SUMMARY_CSV"
+echo "${ts_iso},${pid},${rss_bytes},${peak_rss_bytes},${heap_inuse_bytes},${heap_inuse_objects},${top_n},$(basename "$snapshot_path")" >>"$SUMMARY_CSV"
 
-log "ok: pid=${pid} alloc=${heap_alloc} inuse=${heap_inuse} sys=${heap_sys} max_rss=${max_rss} -> $(basename "$snapshot_path")"
+log "ok: pid=${pid} rss=${rss_bytes} peak_rss=${peak_rss_bytes} heap_inuse=${heap_inuse_bytes} -> $(basename "$snapshot_path")"
 
 # Prune old binary snapshots so disk doesn't grow forever; summary.csv (one
-# line per hour, kept indefinitely) is what the long-term trend comes from.
+# row per run, kept indefinitely) is what the long-term trend comes from.
 find "$OUT_DIR" -maxdepth 1 -name 'heap-*.pb.gz' -mtime "+${KEEP_DAYS}" -delete
