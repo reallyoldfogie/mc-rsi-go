@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -519,6 +520,108 @@ func gatherMetrics(t *testing.T) string {
 	body, err := io.ReadAll(recorder.Result().Body)
 	require.NoError(t, err)
 	return strings.ReplaceAll(string(body), "\\n", "\n")
+}
+
+// histogramCount/histogramSum read an unlabeled Histogram's current
+// _count/_sum back out of gatherMetrics' text exposition - unlike
+// rsi_step_duration_seconds (labeled by task, so a test-unique task
+// string sidesteps needing this), rsi_epoch_collection_duration_seconds
+// and rsi_epoch_update_duration_seconds have no labels, matching
+// rsi_epoch_duration_seconds' own unlabeled design, so a test asserting
+// on them has to read a before/after delta rather than an absolute
+// value a different test's own Observe call could have already moved.
+func histogramCount(t *testing.T, body, name string) float64 {
+	return histogramField(t, body, name+"_count")
+}
+func histogramSum(t *testing.T, body, name string) float64 {
+	return histogramField(t, body, name+"_sum")
+}
+
+func histogramField(t *testing.T, body, fieldName string) float64 {
+	t.Helper()
+	prefix := "\n" + fieldName + " "
+	idx := strings.Index(body, prefix)
+	require.GreaterOrEqual(t, idx, 0, "metric %s not found in gathered output", fieldName)
+	rest := body[idx+len(prefix):]
+	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+		rest = rest[:nl]
+	}
+	value, err := strconv.ParseFloat(rest, 64)
+	require.NoError(t, err, "parsing %s's value %q", fieldName, rest)
+	return value
+}
+
+func TestResetEpochTimingSetsStageToCollection(t *testing.T) {
+	setStage(stageEvaluating)
+	resetEpochTiming()
+	assert.Contains(t, gatherMetrics(t), "rsi_stage 0")
+}
+
+func TestRecordTrajectoryStartedFlipsStageToUpdateOnlyAtTarget(t *testing.T) {
+	resetEpochTiming()
+	defer resetEpochTiming()
+	setEpochRolloutSizeTarget(2)
+
+	recordTrajectoryStarted()
+	assert.Contains(t, gatherMetrics(t), "rsi_stage 0", "stage must stay at collection before the target is reached")
+
+	recordTrajectoryStarted()
+	assert.Contains(t, gatherMetrics(t), "rsi_stage 1", "stage must flip to update the moment the target is reached")
+}
+
+func TestSetEvaluationInProgressTogglesStage(t *testing.T) {
+	defer setEvaluationInProgress(false)
+
+	setEvaluationInProgress(true)
+	assert.Contains(t, gatherMetrics(t), "rsi_stage 2")
+
+	setEvaluationInProgress(false)
+	assert.Contains(t, gatherMetrics(t), "rsi_stage 0", "whatever comes after evaluation is always a fresh epoch's collection")
+}
+
+func TestRecordEpochTimingSplitUsesTheRecordedCollectionDoneTime(t *testing.T) {
+	resetEpochTiming()
+	defer resetEpochTiming()
+	setEpochRolloutSizeTarget(1)
+
+	before := gatherMetrics(t)
+	collectionCountBefore := histogramCount(t, before, "rsi_epoch_collection_duration_seconds")
+	updateCountBefore := histogramCount(t, before, "rsi_epoch_update_duration_seconds")
+
+	epochStart := time.Now()
+	time.Sleep(20 * time.Millisecond)
+	recordTrajectoryStarted() // collection "finishes" here, 1 == the target set above
+	time.Sleep(20 * time.Millisecond)
+	thisEpochDuration := time.Since(epochStart).Seconds()
+
+	recordEpochTimingSplit(epochStart, thisEpochDuration)
+
+	after := gatherMetrics(t)
+	assert.Equal(t, collectionCountBefore+1, histogramCount(t, after, "rsi_epoch_collection_duration_seconds"))
+	assert.Equal(t, updateCountBefore+1, histogramCount(t, after, "rsi_epoch_update_duration_seconds"))
+}
+
+// TestRecordEpochTimingSplitCreditsWholeEpochToCollectionWhenNeverRecorded
+// covers the defensive fallback: an epoch whose collection-done moment
+// was never recorded (resetEpochTiming without a matching
+// recordTrajectoryStarted reaching the target - shouldn't happen in
+// practice since config.Settings.Validate already rejects a
+// non-positive RolloutSize, but recordEpochTimingSplit must not credit
+// negative/bogus update time if it somehow does) attributes the whole
+// epoch to collection and none to update.
+func TestRecordEpochTimingSplitCreditsWholeEpochToCollectionWhenNeverRecorded(t *testing.T) {
+	resetEpochTiming()
+	defer resetEpochTiming()
+
+	before := gatherMetrics(t)
+	collectionSumBefore := histogramSum(t, before, "rsi_epoch_collection_duration_seconds")
+	updateSumBefore := histogramSum(t, before, "rsi_epoch_update_duration_seconds")
+
+	recordEpochTimingSplit(time.Now(), 5.0)
+
+	after := gatherMetrics(t)
+	assert.InDelta(t, collectionSumBefore+5.0, histogramSum(t, after, "rsi_epoch_collection_duration_seconds"), 0.001)
+	assert.InDelta(t, updateSumBefore, histogramSum(t, after, "rsi_epoch_update_duration_seconds"), 0.001)
 }
 
 type resetErrorEnvironment struct{ metricsTestEnvironment }

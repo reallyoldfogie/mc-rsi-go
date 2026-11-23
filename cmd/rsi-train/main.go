@@ -505,9 +505,9 @@ func run(args []string) error {
 	metricRewardTimePenalty.Set(effectiveTimePenalty(f.timePenalty))
 	metricCurrentRound.Set(0)
 	metricCurrentEpoch.Set(-1)
-	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
+	setEpochRolloutSizeTarget(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
 	metricEpochsPerGeneration.Set(float64(f.epochsPerGeneration))
-	metricEpochTrajectoriesStarted.Set(0)
+	resetEpochTiming()
 	progress := rec.Metadata
 	metricBestReturnAllTime.Set(float64(progress.BestReturn))
 	latestParams := teacherParams
@@ -596,7 +596,7 @@ func run(args []string) error {
 				deadEpochs = 0
 			}
 			metricCurrentEpoch.Set(float64(stats.Epoch))
-			metricEpochTrajectoriesStarted.Set(0)
+			resetEpochTiming()
 			metricEpochAvgReturn.Set(float64(stats.AverageReturn))
 			recordEpochDiagnostics(stats)
 			metricEpochsTotal.Inc()
@@ -604,6 +604,7 @@ func run(args []string) error {
 			metricGradientUpdatesTotal.Add(float64(stats.UpdateCount))
 			thisEpochDuration := time.Since(lastEpochEnd).Seconds()
 			metricEpochDurationSeconds.Observe(thisEpochDuration)
+			recordEpochTimingSplit(lastEpochEnd, thisEpochDuration)
 			epochDurationTotal += thisEpochDuration
 			epochsCount++
 			metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
@@ -820,7 +821,7 @@ func run(args []string) error {
 
 		metricCurrentRound.Set(float64(round))
 		metricCurrentEpoch.Set(-1)
-		metricEpochTrajectoriesStarted.Set(0)
+		resetEpochTiming()
 		currentRound = round
 
 		if f.seedCandidatesFromArchive {
@@ -1561,9 +1562,9 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 	metricRewardTimePenalty.Set(effectiveTimePenalty(f.timePenalty))
 	metricCurrentRound.Set(0)
 	metricCurrentEpoch.Set(-1)
-	metricEpochRolloutSize.Set(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
+	setEpochRolloutSizeTarget(float64(trainerSettings.RolloutSize) * float64(max(1, f.studentCandidates)))
 	metricEpochsPerGeneration.Set(float64(f.epochsPerGeneration))
-	metricEpochTrajectoriesStarted.Set(0)
+	resetEpochTiming()
 	progress := rec.Metadata
 	metricBestReturnAllTime.Set(float64(progress.BestReturn))
 	interimDir := filepath.Join(f.checkpointDir, "interim")
@@ -1669,7 +1670,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				deadEpochs = 0
 			}
 			metricCurrentEpoch.Set(float64(stats.Epoch))
-			metricEpochTrajectoriesStarted.Set(0)
+			resetEpochTiming()
 			metricEpochAvgReturn.Set(float64(stats.AverageReturn))
 			recordEpochDiagnostics(stats)
 			metricEpochsTotal.Inc()
@@ -1677,6 +1678,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			metricGradientUpdatesTotal.Add(float64(stats.UpdateCount))
 			thisEpochDuration := time.Since(lastEpochEnd).Seconds()
 			metricEpochDurationSeconds.Observe(thisEpochDuration)
+			recordEpochTimingSplit(lastEpochEnd, thisEpochDuration)
 			epochDurationTotal += thisEpochDuration
 			epochsCount++
 			metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
@@ -1852,7 +1854,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 
 		metricCurrentRound.Set(float64(round))
 		metricCurrentEpoch.Set(-1)
-		metricEpochTrajectoriesStarted.Set(0)
+		resetEpochTiming()
 		currentRound = round
 
 		if f.seedCandidatesFromArchive {

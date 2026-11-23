@@ -72,9 +72,117 @@ func setEvaluationInProgress(v bool) {
 	evaluationInProgress.Store(v)
 	if v {
 		metricEvaluationInProgress.Set(1)
+		setStage(stageEvaluating)
 	} else {
 		metricEvaluationInProgress.Set(0)
+		// Whatever comes next is always a fresh epoch's collection -
+		// leapfrog.Round has no "evaluation just ended, training about
+		// to resume" hook of its own to call setStage from directly
+		// (same reason setEvaluationInProgress(false) itself is called
+		// here rather than from inside leapfrog - see its own doc
+		// comment).
+		setStage(stageTrainingCollection)
 	}
+}
+
+// trainingStage is rsi_stage's value space - see metricStage's own Help
+// for what each code means and why evaluation has no update code of its
+// own.
+type trainingStage int
+
+const (
+	stageTrainingCollection trainingStage = 0
+	stageTrainingUpdate     trainingStage = 1
+	stageEvaluating         trainingStage = 2
+)
+
+func setStage(s trainingStage) {
+	metricStage.Set(float64(s))
+}
+
+// epochTrajectoriesStarted/epochRolloutSizeTarget mirror
+// metricEpochTrajectoriesStarted/metricEpochRolloutSize as plain,
+// read-back-able counters - a Prometheus Gauge has no way to read its
+// own current value back, which recordTrajectoryStarted needs to detect
+// the single increment that reaches the epoch's target. Both are
+// process-global like the Gauges they mirror (see this file's own doc
+// comment on why metrics are package-level), so every write to one of
+// the exported pair goes through the matching helper below instead of
+// touching the Gauge directly, to keep the two from drifting apart.
+var (
+	epochTrajectoriesStarted atomic.Int64
+	epochRolloutSizeTarget   atomic.Int64
+
+	epochCollectionDoneAtMu sync.Mutex
+	epochCollectionDoneAt   time.Time
+)
+
+// setEpochRolloutSizeTarget mirrors metricEpochRolloutSize.Set - call
+// together, always, so recordTrajectoryStarted's target comparison
+// always matches what the dashboard is actually showing as the
+// denominator.
+func setEpochRolloutSizeTarget(n float64) {
+	metricEpochRolloutSize.Set(n)
+	epochRolloutSizeTarget.Store(int64(n))
+}
+
+// resetEpochTiming clears the per-epoch collection-done timestamp and
+// both plain counters - call at every one of metricEpochTrajectoriesStarted
+// .Set(0)'s own call sites (epoch start, round start, and process
+// start), immediately before that epoch's rollout collection actually
+// begins.
+func resetEpochTiming() {
+	metricEpochTrajectoriesStarted.Set(0)
+	epochTrajectoriesStarted.Store(0)
+	epochCollectionDoneAtMu.Lock()
+	epochCollectionDoneAt = time.Time{}
+	epochCollectionDoneAtMu.Unlock()
+	setStage(stageTrainingCollection)
+}
+
+// recordTrajectoryStarted increments both the exported gauge and its
+// plain mirror, and - the one time per epoch this epoch's count first
+// reaches its target - records when collection finished and flips
+// rsi_stage to the PPO update. Called from
+// instrumentedEnvironment.Reset in place of
+// metricEpochTrajectoriesStarted.Inc() directly; instrumentedEnvironment
+// 's own per-environment mutex does not serialize this across the up to
+// 16 environments calling it concurrently, so the target comparison
+// uses atomic.Int64.Add's own return value (the count this particular
+// call produced) rather than a separate Load that could race with
+// another goroutine's Add in between.
+func recordTrajectoryStarted() {
+	metricEpochTrajectoriesStarted.Inc()
+	n := epochTrajectoriesStarted.Add(1)
+	if target := epochRolloutSizeTarget.Load(); target > 0 && n == target {
+		epochCollectionDoneAtMu.Lock()
+		epochCollectionDoneAt = time.Now()
+		epochCollectionDoneAtMu.Unlock()
+		setStage(stageTrainingUpdate)
+	}
+}
+
+// recordEpochTimingSplit observes rsi_epoch_collection_duration_seconds
+// /rsi_epoch_update_duration_seconds for one completed epoch, given its
+// start (the lastEpochEnd OnEpoch is about to overwrite) and overall
+// duration (thisEpochDuration, already computed by the caller the same
+// way rsi_epoch_duration_seconds itself is). Falls back to crediting
+// the whole epoch to collection if collection's own completion was never
+// recorded this epoch - defensive only: config.Settings.Validate already
+// rejects a non-positive RolloutSize, so epochRolloutSizeTarget should
+// always eventually be reached in practice.
+func recordEpochTimingSplit(epochStart time.Time, thisEpochDuration float64) {
+	epochCollectionDoneAtMu.Lock()
+	doneAt := epochCollectionDoneAt
+	epochCollectionDoneAtMu.Unlock()
+
+	collectionDuration := thisEpochDuration
+	if !doneAt.IsZero() {
+		collectionDuration = doneAt.Sub(epochStart).Seconds()
+		collectionDuration = max(0, min(collectionDuration, thisEpochDuration))
+	}
+	metricEpochCollectionDurationSeconds.Observe(collectionDuration)
+	metricEpochUpdateDurationSeconds.Observe(thisEpochDuration - collectionDuration)
 }
 
 var (
@@ -143,6 +251,28 @@ var (
 	metricEpochDurationSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
 		Name:    "rsi_epoch_duration_seconds",
 		Help:    "Wall-clock duration of each completed Student-training epoch (rsi_epoch_rollout_size trajectories collected plus the PPO update over them) - rsi_round_duration_seconds divided roughly by rsi_epochs_per_generation, but measured directly rather than inferred, since task-mix variance across an epoch's trajectories (see rsi_episode_length_steps) means epochs are not actually uniform in length.",
+		Buckets: []float64{10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200},
+	})
+
+	// metricEpochCollectionDurationSeconds/metricEpochUpdateDurationSeconds
+	// split rsi_epoch_duration_seconds into its two phases - added
+	// 2026-11-23 after a live CPU profile and a manually-timed epoch
+	// found the PPO update (not collection) was the majority of epoch
+	// wall time even after cRL-go v0.17.2's parallel update, and there
+	// was no standing metric to see that trend over time instead of
+	// re-measuring it by hand. See recordEpochTimingSplit's own doc
+	// comment for how the split point is inferred without any cRL-go
+	// callback to hook directly (none exists mid-epoch - see
+	// metricEpochTrajectoriesStarted's own Help).
+	metricEpochCollectionDurationSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "rsi_epoch_collection_duration_seconds",
+		Help:    "Wall-clock duration of just the rollout-collection portion of each completed Student-training epoch - rsi_epoch_duration_seconds minus this is the PPO-update-plus-bookkeeping portion, rsi_epoch_update_duration_seconds. Inferred from when rsi_epoch_trajectories_started first reaches rsi_epoch_rollout_size within the epoch - see recordEpochTimingSplit. Same buckets as rsi_epoch_duration_seconds for easy visual comparison.",
+		Buckets: []float64{10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200},
+	})
+
+	metricEpochUpdateDurationSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
+		Name:    "rsi_epoch_update_duration_seconds",
+		Help:    "Wall-clock duration of the PPO-update-plus-per-epoch-bookkeeping portion of each completed Student-training epoch (rsi_epoch_duration_seconds minus rsi_epoch_collection_duration_seconds) - includes the interim checkpoint save and other OnEpoch-callback bookkeeping alongside the actual PPO update itself, since both happen after collection finishes and before OnEpoch returns, with no finer timing boundary between the two. Same buckets as rsi_epoch_duration_seconds for easy visual comparison.",
 		Buckets: []float64{10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200},
 	})
 
@@ -228,6 +358,14 @@ var (
 	metricEvaluationInProgress = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "rsi_evaluation_in_progress",
 		Help: "1 while the current round is running its Teacher/Student evaluation episodes, 0 while it's training (or between rounds). Mirrors the in-process evaluationInProgress flag - see setEvaluationInProgress. Only meaningful while rsi-train is actually up (up{job=...} == 1); a dead process can't update this, so the Grafana 'Process' panel masks it on scrape failure rather than trusting a stale last value.",
+	})
+
+	// metricStage is rsi_evaluation_in_progress's finer-grained sibling,
+	// added 2026-11-23 - see setStage's own doc comment for the three
+	// codes and why evaluation has no update sub-stage of its own.
+	metricStage = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "rsi_stage",
+		Help: "Numeric code for what the process is currently doing: 0 = training rollout collection, 1 = the PPO update (plus per-epoch checkpoint/bookkeeping - see rsi_epoch_update_duration_seconds' own Help), 2 = running a round's Teacher/Student evaluation episodes (pure scoring rollouts, no gradient step, so no update sub-stage). The Grafana 'Current stage' panel maps these to labels via value mappings rather than reading the raw number. Only meaningful while rsi-train is actually up (up{job=...} == 1) - same scrape-failure caveat as rsi_evaluation_in_progress.",
 	})
 
 	metricEpochAvgReturn = promauto.NewGauge(prometheus.GaugeOpts{
@@ -926,7 +1064,7 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 	e.started = true
 	metricEpisodesStartedTotal.WithLabelValues(task).Inc()
 	if !evaluationInProgress.Load() {
-		metricEpochTrajectoriesStarted.Inc()
+		recordTrajectoryStarted()
 	}
 	e.registry.updateEpisode(e.index, func(s *agentSnapshot) {
 		s.Task = task

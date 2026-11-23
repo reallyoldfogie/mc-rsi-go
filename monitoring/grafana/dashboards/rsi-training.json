@@ -2400,6 +2400,131 @@
           "mode": "multi"
         }
       }
+    },
+    {
+      "type": "row",
+      "title": "Epoch timing breakdown",
+      "id": 135,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 221
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Current stage",
+      "description": "What rsi-train is doing right now: 0 = training rollout collection, 1 = the PPO update (plus per-epoch checkpoint/bookkeeping), 2 = running a round's Teacher/Student evaluation episodes. Mirrors rsi_stage - see that metric's own Help for why evaluation has no update sub-stage of its own. Added 2026-11-23 to answer 'is more time spent running agents or updating the model' without having to hand-time it (see the \"Epoch time: collection vs update\" panel next to this one for the quantified answer over time).",
+      "id": 136,
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 0,
+        "y": 222
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "rsi_stage{job=\"$trainer_job\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Training: collecting",
+                  "color": "blue"
+                },
+                "1": {
+                  "text": "Training: updating",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "Evaluating",
+                  "color": "purple"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "text": {
+          "titleSize": 14,
+          "valueSize": 24
+        },
+        "justifyMode": "center"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Epoch time: collection vs update",
+      "description": "Where each epoch's wall-clock time actually goes, split at the moment rsi_epoch_trajectories_started first reaches rsi_epoch_rollout_size within the epoch (rsi_epoch_collection_duration_seconds/rsi_epoch_update_duration_seconds - see those metrics' own Help for how the split is inferred without a direct cRL-go callback, since none exists mid-epoch). Added 2026-11-23 after a live CPU profile and a manually-timed epoch found the PPO update, not collection, was the majority of epoch wall time even after cRL-go v0.17.2's parallel update - this tracks that split as a trend instead of needing to re-measure it by hand each time.",
+      "id": 137,
+      "gridPos": {
+        "h": 9,
+        "w": 18,
+        "x": 6,
+        "y": 222
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(rsi_epoch_collection_duration_seconds_sum[$__rate_interval])) / sum(rate(rsi_epoch_collection_duration_seconds_count[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "collection"
+        },
+        {
+          "expr": "sum(rate(rsi_epoch_update_duration_seconds_sum[$__rate_interval])) / sum(rate(rsi_epoch_update_duration_seconds_count[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "update"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
     }
   ],
   "templating": {
