@@ -487,12 +487,12 @@ func seedOreVein(ctx context.Context, rcon testenv.RCONHelper, block string, ori
 // Phase 6) stay meaningful; only the per-instance shape changes.
 // veinSizeMax <= 0 preserves the original single-block behavior exactly,
 // including skipping veinDiscardOnAirChance entirely.
-func seedTemplateOres(ctx context.Context, rconAddress, rconPassword string, center [3]float64, radius int, blocks []string, countPerBlock, minDepth, maxDepth, veinSizeMin, veinSizeMax int, veinDiscardOnAirChance float64) error {
+func seedTemplateOres(ctx context.Context, rconAddress, rconPassword string, version testenv.MinecraftVersion, center [3]float64, radius int, blocks []string, countPerBlock, minDepth, maxDepth, veinSizeMin, veinSizeMax int, veinDiscardOnAirChance float64) error {
 	if countPerBlock <= 0 || radius <= 0 || len(blocks) == 0 {
 		return nil
 	}
 
-	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword)
+	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword, version)
 	if err != nil {
 		return fmt.Errorf("dialing RCON for template ore seeding: %w", err)
 	}
@@ -549,11 +549,11 @@ func seedTemplateOres(ctx context.Context, rconAddress, rconPassword string, cen
 // second consumer of the same number, not a new one. Safe to call on
 // every trainer startup, not just a fresh run's first one: /forceload add
 // is idempotent (loading an already-loaded chunk is a no-op).
-func forceLoadCloneTemplateArea(ctx context.Context, rconAddress, rconPassword string, center [3]float64, radius int) error {
+func forceLoadCloneTemplateArea(ctx context.Context, rconAddress, rconPassword string, version testenv.MinecraftVersion, center [3]float64, radius int) error {
 	if radius <= 0 {
 		return nil
 	}
-	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword)
+	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword, version)
 	if err != nil {
 		return fmt.Errorf("dialing RCON for clone-template force-load: %w", err)
 	}

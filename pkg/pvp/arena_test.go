@@ -10,6 +10,7 @@ import (
 
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
+	"github.com/stretchr/testify/assert"
 )
 
 // fakeRCON is a minimal testenv.RCON backing a real testenv.RCONHelper via
@@ -43,7 +44,7 @@ func (f *fakeRCON) commands() []string {
 
 func newFakeRCONHelper(responses map[string]string) (testenv.RCONHelper, *fakeRCON) {
 	f := &fakeRCON{responses: responses}
-	return testenv.NewRCONHelper(f), f
+	return testenv.NewRCONHelper(f, testenv.MinecraftVersion("1.21.5")), f
 }
 
 // fakeController is a scripted RCONMatchController recording every call.
@@ -211,8 +212,7 @@ func TestEnforceContainment_LeavesParticipantInsideRadiusAlone(t *testing.T) {
 // blockOnSubstring blocks until released, so a test can cancel ctx while
 // that call is still "in flight" and confirm a caller checks ctx before
 // issuing its next call, rather than only between ticks. Every other
-// call (including testenv.NewRCONHelper's own hidden version-detection
-// probe on construction) returns immediately.
+// call returns immediately.
 type blockingFirstCallRCON struct {
 	mu               sync.Mutex
 	cmds             []string
@@ -242,7 +242,7 @@ func (f *blockingFirstCallRCON) commands() []string {
 
 func TestEnforceContainment_StopsBetweenNamesOnceContextCanceled(t *testing.T) {
 	fake := &blockingFirstCallRCON{released: make(chan struct{}), blockOnSubstring: "Alice"}
-	rcon := testenv.NewRCONHelper(fake)
+	rcon := testenv.NewRCONHelper(fake, testenv.MinecraftVersion("1.21.5"))
 	ctx, cancel := context.WithCancel(context.Background())
 
 	done := make(chan struct{})
@@ -277,21 +277,6 @@ func TestSetWorldBorder_IssuesCenterAndSizeCommands(t *testing.T) {
 	if err := SetWorldBorder(context.Background(), rcon, models.V3{X: 5, Y: 64, Z: -5}, 50); err != nil {
 		t.Fatalf("SetWorldBorder: %v", err)
 	}
-	// newFakeRCONHelper's underlying testenv.NewRCONHelper issues its own
-	// "version" auto-detect probe on construction, so don't assert an
-	// exact command count/order - just that both expected commands appear.
-	cmds := fake.commands()
 	want := []string{"worldborder center 5.000000 -5.000000", "worldborder set 100.000000"}
-	for _, wantCmd := range want {
-		found := false
-		for _, cmd := range cmds {
-			if cmd == wantCmd {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("commands = %v, want to include %q", cmds, wantCmd)
-		}
-	}
+	assert.Equal(t, want, fake.commands())
 }

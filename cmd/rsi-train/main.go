@@ -49,6 +49,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	"github.com/reallyoldfogie/mc-agent/utils"
 	rofutils "github.com/reallyoldfogie/mc-bot-go/utils"
+	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 
 	competitioncfg "github.com/reallyoldfogie/mc-rsi-trainer/pkg/competition"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum"
@@ -1362,8 +1363,8 @@ var sharedServerGamerules = map[string]string{
 // applySharedServerGamerules dials its own RCON connection (separate
 // from any of the N bots' own — this runs once, before any bot
 // connects) and applies every rule in sharedServerGamerules.
-func applySharedServerGamerules(ctx context.Context, rconAddress, rconPassword string) error {
-	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword)
+func applySharedServerGamerules(ctx context.Context, rconAddress, rconPassword string, version testenv.MinecraftVersion) error {
+	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword, version)
 	if err != nil {
 		return fmt.Errorf("dialing RCON for shared-server gamerules: %w", err)
 	}
@@ -2598,7 +2599,20 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 		if base.RCON.Address == "" {
 			return nil, [3]float64{}, fmt.Errorf("rsi-train: -shared-server requires RCON to be configured in -mc-agent-config")
 		}
-		if err := applySharedServerGamerules(ctx, base.RCON.Address, base.RCON.Password); err != nil {
+	}
+	// Pre-bot RCON setup needs the same version as the bot connections.
+	// Resolve it once here when configuration did not provide it.
+	version := testenv.MinecraftVersion(base.Connection.Version)
+	if (sharedServer || seedConfig.cloneAreaFrom != nil) && version == "" {
+		detectedVersion, _, err := rofutils.CheckServerVersion(base.Connection.Address, 0)
+		if err != nil {
+			return nil, [3]float64{}, fmt.Errorf("resolve version for RCON setup: %w", err)
+		}
+		version = testenv.MinecraftVersion(detectedVersion)
+	}
+	if sharedServer {
+		base.Connection.Version = string(version)
+		if err := applySharedServerGamerules(ctx, base.RCON.Address, base.RCON.Password, version); err != nil {
 			return nil, [3]float64{}, fmt.Errorf("applying shared-server gamerules: %w", err)
 		}
 	}
@@ -2625,10 +2639,10 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 		// the unreliable behavior that left every later /clone finding
 		// "That position is not loaded" (see forceLoadCloneTemplateArea's
 		// own doc comment).
-		if err := forceLoadCloneTemplateArea(ctx, base.RCON.Address, base.RCON.Password, *seedConfig.cloneAreaFrom, seedConfig.cloneAreaRadius); err != nil {
+		if err := forceLoadCloneTemplateArea(ctx, base.RCON.Address, base.RCON.Password, version, *seedConfig.cloneAreaFrom, seedConfig.cloneAreaRadius); err != nil {
 			return nil, [3]float64{}, fmt.Errorf("force-loading clone-area-from template: %w", err)
 		}
-		if err := seedTemplateOres(ctx, base.RCON.Address, base.RCON.Password, *seedConfig.cloneAreaFrom, seedConfig.cloneAreaRadius, seedConfig.oreBlocks, seedConfig.oreCount, seedConfig.oreMinDepth, seedConfig.oreMaxDepth, seedConfig.veinSizeMin, seedConfig.veinSizeMax, seedConfig.veinDiscardOnAirChance); err != nil {
+		if err := seedTemplateOres(ctx, base.RCON.Address, base.RCON.Password, version, *seedConfig.cloneAreaFrom, seedConfig.cloneAreaRadius, seedConfig.oreBlocks, seedConfig.oreCount, seedConfig.oreMinDepth, seedConfig.oreMaxDepth, seedConfig.veinSizeMin, seedConfig.veinSizeMax, seedConfig.veinDiscardOnAirChance); err != nil {
 			return nil, [3]float64{}, fmt.Errorf("seeding clone-area-from template ore: %w", err)
 		}
 	}
@@ -3017,7 +3031,7 @@ func connectAgent(ctx context.Context, settings mcconfig.Settings, instanceSuffi
 		version = detectedVersion
 	}
 
-	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password)
+	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(version))
 	if err != nil {
 		return nil, err
 	}

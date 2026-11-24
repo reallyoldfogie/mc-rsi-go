@@ -10,6 +10,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	rofutils "github.com/reallyoldfogie/mc-bot-go/utils"
+	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 )
 
 // ConnectedParticipant is one managed participant's live connection: the
@@ -63,7 +64,7 @@ func ConnectManagedParticipant(ctx context.Context, p Participant, settings mcco
 		version = detectedVersion
 	}
 
-	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password)
+	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(version))
 	if err != nil {
 		return nil, models.V3{}, fmt.Errorf("pvp: dialing RCON: %w", err)
 	}

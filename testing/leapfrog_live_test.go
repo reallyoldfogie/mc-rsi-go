@@ -40,6 +40,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	"github.com/reallyoldfogie/mc-agent/utils"
 	rofutils "github.com/reallyoldfogie/mc-bot-go/utils"
+	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 )
@@ -156,7 +157,7 @@ func connectAgent(ctx context.Context, settings mcconfig.Settings) (models.Agent
 		version = detectedVersion
 	}
 
-	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password)
+	rcon, err := agent.DialRCON(ctx, settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(version))
 	if err != nil {
 		return nil, err
 	}
