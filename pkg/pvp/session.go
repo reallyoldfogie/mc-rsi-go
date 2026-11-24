@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
@@ -101,16 +102,33 @@ func NewParticipantSession(participantID string, p Participant, checkpointPath s
 	return s, nil
 }
 
-func loadOrInitParams(path, environmentID string, observationSize, hiddenSize, actionSpace, hiddenLayers int) (*actorcritic.Params, error) {
-	params, _, err := actorcritic.LoadFile(path, environmentID)
+// policyParamsPath/valueParamsPath mirror pkg/lineage's own identically-
+// named helpers: Policy and Value are independent networks as of cRL-go
+// v0.18.0 (see ppo.ActorCriticParams' own doc comment), saved as two
+// sibling files rather than the single one a combined *actorcritic.Params
+// needed before that split.
+func policyParamsPath(path string) string { return strings.TrimSuffix(path, ".json") + ".policy.json" }
+func valueParamsPath(path string) string  { return strings.TrimSuffix(path, ".json") + ".value.json" }
+
+func loadOrInitParams(path, environmentID string, observationSize, hiddenSize, actionSpace, hiddenLayers int) (*ppo.ActorCriticParams, error) {
+	policy, _, err := actorcritic.LoadFile(policyParamsPath(path), environmentID)
 	if err == nil {
-		return params, nil
+		value, _, err := actorcritic.LoadFile(valueParamsPath(path), environmentID)
+		if err != nil {
+			return nil, fmt.Errorf("pvp: loading checkpoint %s value branch: %w", path, err)
+		}
+		return &ppo.ActorCriticParams{Policy: policy, Value: value}, nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("pvp: loading checkpoint %s: %w", path, err)
 	}
+	// Two independent NewParams draws off the same continuing rng,
+	// mirroring cRL-go's own newTrainer fresh-init branch exactly.
 	rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
-	return actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, hiddenLayers), nil
+	return &ppo.ActorCriticParams{
+		Policy: actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, hiddenLayers),
+		Value:  actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, hiddenLayers),
+	}, nil
 }
 
 func loadOrInitRecurrentParams(path, environmentID string, observationSize, hiddenSize, actionSpace, hiddenLayers int) (*actorcritic.RecurrentParams, error) {
@@ -145,7 +163,10 @@ func (s *ParticipantSession) Checkpoint(epoch int, stats ppo.EpochStats) error {
 	if s.recurrent {
 		err = s.recurrentTrainer.Params().SaveFile(s.CheckpointPath, s.EnvironmentID, metadata)
 	} else {
-		err = actorcritic.SaveFile(s.CheckpointPath, s.plainTrainer.Params(), s.EnvironmentID, metadata)
+		plain := s.plainTrainer.Params()
+		if err = actorcritic.SaveFile(policyParamsPath(s.CheckpointPath), plain.Policy, s.EnvironmentID, metadata); err == nil {
+			err = actorcritic.SaveFile(valueParamsPath(s.CheckpointPath), plain.Value, s.EnvironmentID, metadata)
+		}
 	}
 	if err == nil && s.Metrics != nil {
 		s.Metrics.CheckpointSaved()

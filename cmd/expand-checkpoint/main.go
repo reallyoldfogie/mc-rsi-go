@@ -34,6 +34,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
@@ -143,16 +144,25 @@ func run(args []string) error {
 		if err != nil {
 			return fmt.Errorf("loading generation %d: %w", latest.Generation, err)
 		}
-		oldActions, oldObs = params.OutputSize(), params.InputSize()
-		expanded, err := actorcritic.ExpandParams(params, f.newObs, f.newActions)
+		oldActions, oldObs = params.Policy.OutputSize(), params.Policy.InputSize()
+		// Policy and Value are independent networks as of cRL-go v0.18.0
+		// (see ppo.ActorCriticParams' own doc comment) - each gets the
+		// exact same expansion applied separately, so both stay the same
+		// shape as each other afterward.
+		expandedPolicy, err := actorcritic.ExpandParams(params.Policy, f.newObs, f.newActions)
 		if err != nil {
-			return fmt.Errorf("expanding generation %d: %w", rec.Generation, err)
+			return fmt.Errorf("expanding generation %d policy branch: %w", rec.Generation, err)
 		}
+		expandedValue, err := actorcritic.ExpandParams(params.Value, f.newObs, f.newActions)
+		if err != nil {
+			return fmt.Errorf("expanding generation %d value branch: %w", rec.Generation, err)
+		}
+		expanded := &ppo.ActorCriticParams{Policy: expandedPolicy, Value: expandedValue}
 		if err := lineage.Save(f.outDir, expanded, newRec, lineage.PlainCodec); err != nil {
 			return fmt.Errorf("saving the expanded network to %s: %w", f.outDir, err)
 		}
 		if f.verifyProbes > 0 {
-			maxDiff, err := verify(params, expanded, f.verifyProbes, rng)
+			maxDiff, err := verify(params.Policy, expanded.Policy, f.verifyProbes, rng)
 			if err != nil {
 				return fmt.Errorf("verifying the expanded network: %w", err)
 			}

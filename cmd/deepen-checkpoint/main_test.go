@@ -8,6 +8,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,10 +18,19 @@ import (
 
 const testEnvironmentID = "mc-agent-rlenv:actions=4:obs=17"
 
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// the plain (non-recurrent) checkpoint path - Policy and Value share
+// the same underlying *actorcritic.Params here, which is fine for
+// these CLI-wiring tests.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
+
 func seedCheckpointDir(t *testing.T, generation int, numHiddenLayers int) string {
 	t.Helper()
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 17, 6, 4, numHiddenLayers)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 17, 6, 4, numHiddenLayers)
 	require.NoError(t, lineage.Save(dir, params, lineage.Record{
 		Generation:           generation,
 		ParentGeneration:     generation - 1,
@@ -45,10 +55,10 @@ func TestRunDeepensTheLatestGenerationIntoAFreshOutDir(t *testing.T) {
 
 	deeper, rec, err := lineage.Load(outDir, 0, testEnvironmentID, lineage.PlainCodec)
 	require.NoError(t, err)
-	assert.Equal(t, 3, deeper.NumHiddenLayers())
-	assert.Equal(t, 6, deeper.HiddenSize())
-	assert.Equal(t, 17, deeper.InputSize())
-	assert.Equal(t, 4, deeper.OutputSize())
+	assert.Equal(t, 3, deeper.Policy.NumHiddenLayers())
+	assert.Equal(t, 6, deeper.Policy.HiddenSize())
+	assert.Equal(t, 17, deeper.Policy.InputSize())
+	assert.Equal(t, 4, deeper.Policy.OutputSize())
 	assert.Equal(t, lineage.ProvenanceDeepened, rec.Provenance)
 	assert.Equal(t, -1, rec.ParentGeneration)
 	assert.Equal(t, checkpoint.Metadata{}, rec.Metadata, "a deepened generation starts with fresh progress counters, not the source's")
@@ -80,27 +90,31 @@ func TestRunPreservesTheFunctionExactly(t *testing.T) {
 
 	rng := rand.New(rand.NewPCG(99, 100))
 	for trial := 0; trial < 10; trial++ {
-		values := make([]float32, orig.InputSize())
+		values := make([]float32, orig.Policy.InputSize())
 		for i := range values {
 			values[i] = float32(rng.NormFloat64())
 		}
 		obs := rl.Observation{Values: values}
-		origOut, err := forward(orig, obs)
+		origPolicyOut, err := forward(orig.Policy, obs)
 		require.NoError(t, err)
-		deeperOut, err := forward(deeper, obs)
+		deeperPolicyOut, err := forward(deeper.Policy, obs)
+		require.NoError(t, err)
+		origValueOut, err := forward(orig.Value, obs)
+		require.NoError(t, err)
+		deeperValueOut, err := forward(deeper.Value, obs)
 		require.NoError(t, err)
 
-		for i := range origOut.policy {
-			assert.InDelta(t, origOut.policy[i], deeperOut.policy[i], 1e-6, "policy[%d] on trial %d", i, trial)
+		for i := range origPolicyOut.policy {
+			assert.InDelta(t, origPolicyOut.policy[i], deeperPolicyOut.policy[i], 1e-6, "policy[%d] on trial %d", i, trial)
 		}
-		assert.InDelta(t, origOut.value, deeperOut.value, 1e-6, "value on trial %d", trial)
+		assert.InDelta(t, origValueOut.value, deeperValueOut.value, 1e-6, "value on trial %d", trial)
 	}
 }
 
 func TestRunRejectsAnOutDirThatAlreadyHasAGeneration(t *testing.T) {
 	dir := seedCheckpointDir(t, 3, 2)
 	outDir := t.TempDir()
-	outParams := actorcritic.NewParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
+	outParams := plainTestParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
 	require.NoError(t, lineage.Save(outDir, outParams, lineage.Record{
 		Generation: 0, ParentGeneration: -1, Provenance: lineage.ProvenanceLeapfrog,
 		SeededFromGeneration: -1, EnvironmentID: testEnvironmentID,

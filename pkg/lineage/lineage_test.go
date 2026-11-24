@@ -10,9 +10,20 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// plainTestParams builds a ppo.ActorCriticParams for PlainCodec tests -
+// Policy and Value share the same underlying *actorcritic.Params here
+// (unlike a real Trainer's two independently-initialized branches),
+// which is fine for these tests: they exercise PlainCodec's own
+// Save/Load mechanics, not whether Policy and Value actually differ.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
 
 func rootRecord(environmentID string) Record {
 	return Record{
@@ -86,7 +97,7 @@ func TestValidateRejectsMalformedRecords(t *testing.T) {
 func TestSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 12, 8, 5, 2)
+	params := plainTestParams(rng, 12, 8, 5, 2)
 	rec := rootRecord("mc:teleport-v1")
 
 	require.NoError(t, Save(dir, params, rec, PlainCodec))
@@ -94,8 +105,8 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	loadedParams, loadedRec, err := Load(dir, 0, "mc:teleport-v1", PlainCodec)
 	require.NoError(t, err)
 
-	assert.Equal(t, params.Hidden[0].W.Data, loadedParams.Hidden[0].W.Data)
-	assert.Equal(t, params.Wpi.Data, loadedParams.Wpi.Data)
+	assert.Equal(t, params.Policy.Hidden[0].W.Data, loadedParams.Policy.Hidden[0].W.Data)
+	assert.Equal(t, params.Policy.Wpi.Data, loadedParams.Policy.Wpi.Data)
 	assert.Equal(t, rec.Generation, loadedRec.Generation)
 	assert.Equal(t, rec.Provenance, loadedRec.Provenance)
 	assert.Equal(t, rec.Metadata, loadedRec.Metadata)
@@ -134,7 +145,7 @@ func TestPlainAndRecurrentCodecsCoexistInOneDirectory(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
 
-	plainParams := actorcritic.NewParams(rng, 12, 8, 5, 2)
+	plainParams := plainTestParams(rng, 12, 8, 5, 2)
 	require.NoError(t, Save(dir, plainParams, rootRecord("mc:teleport-v1"), PlainCodec))
 
 	recurrentParams := actorcritic.NewRecurrentParams(rng, 12, 8, 5, 2)
@@ -156,7 +167,7 @@ func TestPlainAndRecurrentCodecsCoexistInOneDirectory(t *testing.T) {
 	loadedPlain, plainRec, err := Load(dir, 0, "mc:teleport-v1", PlainCodec)
 	require.NoError(t, err)
 	assert.False(t, plainRec.Recurrent)
-	assert.Equal(t, plainParams.Hidden[0].W.Data, loadedPlain.Hidden[0].W.Data)
+	assert.Equal(t, plainParams.Policy.Hidden[0].W.Data, loadedPlain.Policy.Hidden[0].W.Data)
 }
 
 // TestSaveLeavesNoTempFileBehind verifies Save's record write goes
@@ -166,7 +177,7 @@ func TestPlainAndRecurrentCodecsCoexistInOneDirectory(t *testing.T) {
 func TestSaveLeavesNoTempFileBehind(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	require.NoError(t, Save(dir, actorcritic.NewParams(rng, 4, 4, 2, 2), rootRecord("mc:teleport-v1"), PlainCodec))
+	require.NoError(t, Save(dir, plainTestParams(rng, 4, 4, 2, 2), rootRecord("mc:teleport-v1"), PlainCodec))
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -198,7 +209,7 @@ func TestWriteRecordAtomicallyNeverLeavesAPartialFileAtTheFinalPath(t *testing.T
 func TestSaveRejectsInvalidRecord(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 4, 2, 2)
+	params := plainTestParams(rng, 4, 4, 2, 2)
 
 	invalid := rootRecord("mc:teleport-v1")
 	invalid.Generation = 1 // root generation must be 0 when ParentGeneration is -1
@@ -209,7 +220,7 @@ func TestSaveRejectsInvalidRecord(t *testing.T) {
 func TestLoadRejectsGenerationMismatch(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 4, 2, 2)
+	params := plainTestParams(rng, 4, 4, 2, 2)
 	require.NoError(t, Save(dir, params, rootRecord("mc:teleport-v1"), PlainCodec))
 
 	_, _, err := Load(dir, 1, "mc:teleport-v1", PlainCodec)
@@ -219,7 +230,7 @@ func TestLoadRejectsGenerationMismatch(t *testing.T) {
 func TestLoadRejectsEnvironmentMismatch(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 4, 2, 2)
+	params := plainTestParams(rng, 4, 4, 2, 2)
 	require.NoError(t, Save(dir, params, rootRecord("mc:teleport-v1"), PlainCodec))
 
 	_, _, err := Load(dir, 0, "mc:other-env", PlainCodec)
@@ -231,7 +242,7 @@ func TestLatestReturnsHighestGeneration(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 
 	for gen := 0; gen <= 11; gen++ {
-		params := actorcritic.NewParams(rng, 4, 4, 2, 2)
+		params := plainTestParams(rng, 4, 4, 2, 2)
 		rec := Record{
 			Generation:           gen,
 			ParentGeneration:     gen - 1,
@@ -256,7 +267,7 @@ func TestLatestFailsOnEmptyDir(t *testing.T) {
 func TestLatestIgnoresUnrelatedFiles(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	require.NoError(t, Save(dir, actorcritic.NewParams(rng, 4, 4, 2, 2), rootRecord("mc:teleport-v1"), PlainCodec))
+	require.NoError(t, Save(dir, plainTestParams(rng, 4, 4, 2, 2), rootRecord("mc:teleport-v1"), PlainCodec))
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("not a checkpoint"), 0o644))
 
@@ -275,13 +286,13 @@ func TestLatestIgnoresUnrelatedFiles(t *testing.T) {
 func TestLoadExpandsAGrownObservationActionShapeAutomatically(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 25, 8, 5, 2)
+	params := plainTestParams(rng, 25, 8, 5, 2)
 	require.NoError(t, Save(dir, params, rootRecord("mc-agent-rlenv:actions=5:obs=25"), PlainCodec))
 
 	loaded, rec, err := Load(dir, 0, "mc-agent-rlenv:actions=19:obs=76", PlainCodec)
 	require.NoError(t, err)
-	assert.Equal(t, 76, loaded.InputSize())
-	assert.Equal(t, 19, loaded.OutputSize())
+	assert.Equal(t, 76, loaded.Policy.InputSize())
+	assert.Equal(t, 19, loaded.Policy.OutputSize())
 	assert.Equal(t, 0, rec.Generation)
 }
 
@@ -308,7 +319,7 @@ func TestLoadExpandsARecurrentGenerationAutomatically(t *testing.T) {
 func TestLoadStillRejectsAShrunkenShape(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(5, 6))
-	params := actorcritic.NewParams(rng, 76, 8, 19, 2)
+	params := plainTestParams(rng, 76, 8, 19, 2)
 	require.NoError(t, Save(dir, params, rootRecord("mc-agent-rlenv:actions=19:obs=76"), PlainCodec))
 
 	_, _, err := Load(dir, 0, "mc-agent-rlenv:actions=5:obs=25", PlainCodec)

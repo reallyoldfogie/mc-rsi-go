@@ -8,6 +8,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,10 +17,19 @@ import (
 
 const testEnvironmentID = "mc-agent-rlenv:actions=4:obs=17"
 
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// the plain (non-recurrent) checkpoint path - Policy and Value share
+// the same underlying *actorcritic.Params here, which is fine for
+// these CLI-wiring tests.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
+
 func seedCheckpointDir(t *testing.T, generation int) string {
 	t.Helper()
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 17, 6, 4, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 17, 6, 4, 2)
 	require.NoError(t, lineage.Save(dir, params, lineage.Record{
 		Generation:           generation,
 		ParentGeneration:     generation - 1,
@@ -62,8 +72,8 @@ func TestRunExpandsTheLatestGenerationIntoAFreshOutDir(t *testing.T) {
 
 	expanded, rec, err := lineage.Load(outDir, 0, "mc-agent-rlenv:actions=9:obs=30", lineage.PlainCodec)
 	require.NoError(t, err)
-	assert.Equal(t, 30, expanded.InputSize())
-	assert.Equal(t, 9, expanded.OutputSize())
+	assert.Equal(t, 30, expanded.Policy.InputSize())
+	assert.Equal(t, 9, expanded.Policy.OutputSize())
 	assert.Equal(t, lineage.ProvenanceExpanded, rec.Provenance)
 	assert.Equal(t, -1, rec.ParentGeneration)
 	assert.False(t, rec.Recurrent)
@@ -95,7 +105,7 @@ func TestRunExpandsARecurrentGeneration(t *testing.T) {
 func TestRunRejectsAnOutDirThatAlreadyHasAGeneration(t *testing.T) {
 	dir := seedCheckpointDir(t, 3)
 	outDir := t.TempDir()
-	outParams := actorcritic.NewParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
+	outParams := plainTestParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
 	require.NoError(t, lineage.Save(outDir, outParams, lineage.Record{
 		Generation: 0, ParentGeneration: -1, Provenance: lineage.ProvenanceLeapfrog,
 		SeededFromGeneration: -1, EnvironmentID: testEnvironmentID,

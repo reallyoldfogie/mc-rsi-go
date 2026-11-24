@@ -150,7 +150,7 @@ func run(args []string) error {
 	}
 	log.Printf("loaded generation %d (parent=%d, provenance=%s, created=%s)", rec.Generation, rec.ParentGeneration, rec.Provenance, rec.CreatedAt.Format(time.RFC3339))
 
-	actor, err := actorcritic.NewActor(params)
+	actor, err := actorcritic.NewActor(params.Policy)
 	if err != nil {
 		return fmt.Errorf("building actor: %w", err)
 	}

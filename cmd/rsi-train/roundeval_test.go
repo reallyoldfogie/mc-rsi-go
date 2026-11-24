@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +24,7 @@ func TestLoadRoundEvalStateRejectsInvalidContent(t *testing.T) {
 
 func TestSaveAndLoadRoundEvalStateRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	result := leapfrog.Result[*actorcritic.Params]{
+	result := leapfrog.Result[*ppo.ActorCriticParams]{
 		StudentWon:    true, // deliberately not persisted/restored - see roundEvalState's doc comment
 		TeacherReward: 28.5,
 		StudentReward: 29.9,
@@ -51,8 +51,8 @@ func TestSaveAndLoadRoundEvalStateRoundTrip(t *testing.T) {
 
 func TestSaveRoundEvalStateOverwritesPreviousRound(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, saveRoundEvalState(dir, leapfrog.Result[*actorcritic.Params]{TeacherReward: 1, StudentReward: 2}))
-	require.NoError(t, saveRoundEvalState(dir, leapfrog.Result[*actorcritic.Params]{TeacherReward: 3, StudentReward: 4}))
+	require.NoError(t, saveRoundEvalState(dir, leapfrog.Result[*ppo.ActorCriticParams]{TeacherReward: 1, StudentReward: 2}))
+	require.NoError(t, saveRoundEvalState(dir, leapfrog.Result[*ppo.ActorCriticParams]{TeacherReward: 3, StudentReward: 4}))
 
 	state, ok := loadRoundEvalState(dir)
 	require.True(t, ok)

@@ -21,7 +21,7 @@ func smallSessionTestSettings() config.Settings {
 		Epochs: 3, RolloutSize: 4, EpisodeLen: 5, Gamma: 0.99, LearningRate: 0.01,
 		GridSize: 4, HiddenSize: 8, Seed: 1, Workers: 2,
 		ClipEpsilon: 0.2, EntropyCoef: 0.01, ValueCoef: 0.5, GAELambda: 0.95,
-		PPOEpochs: 2, MinibatchSize: 8,
+		PPOEpochs: 2, MinibatchSize: 8, UpdateReservedCPUs: 1,
 	}
 }
 
@@ -158,7 +158,7 @@ func TestParticipantSession_TrainStopsOnContextDeadlineAndCheckpoints(t *testing
 		t.Fatalf("Train error = %v, want context.DeadlineExceeded", err)
 	}
 
-	if _, _, err := actorcritic.LoadFile(checkpointPath, session.EnvironmentID); err != nil {
+	if _, _, err := actorcritic.LoadFile(policyParamsPath(checkpointPath), session.EnvironmentID); err != nil {
 		t.Fatalf("expected a final checkpoint to have been saved on deadline exceeded: %v", err)
 	}
 }

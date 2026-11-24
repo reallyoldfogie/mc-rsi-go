@@ -26,7 +26,7 @@ const onnxExportTestEnvironmentID = "mc-agent-rlenv:actions=4:obs=17:norm=1"
 func TestSavePlainGenerationWithONNXExport(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 17, 8, 4, 2)
+	params := plainTestParams(rng, 17, 8, 4, 2)
 	rec := lineage.Record{
 		Generation:           3,
 		ParentGeneration:     2,
@@ -42,7 +42,7 @@ func TestSavePlainGenerationWithONNXExport(t *testing.T) {
 	loaded, loadedRec, err := lineage.Load(dir, 3, onnxExportTestEnvironmentID, lineage.PlainCodec)
 	require.NoError(t, err)
 	assert.Equal(t, 3, loadedRec.Generation)
-	assert.Equal(t, params.InputSize(), loaded.InputSize())
+	assert.Equal(t, params.Policy.InputSize(), loaded.Policy.InputSize())
 
 	onnxDir := filepath.Join(dir, "onnx", "generation-000000003")
 	manifest, onnxData, err := onnxmanifest.Load(onnxDir)
@@ -105,7 +105,7 @@ func TestSaveRecurrentGenerationWithONNXExport(t *testing.T) {
 func TestSavePlainGenerationWithoutONNXExportUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(5, 6))
-	params := actorcritic.NewParams(rng, 17, 8, 4, 2)
+	params := plainTestParams(rng, 17, 8, 4, 2)
 	rec := lineage.Record{
 		Generation:           0,
 		ParentGeneration:     -1,

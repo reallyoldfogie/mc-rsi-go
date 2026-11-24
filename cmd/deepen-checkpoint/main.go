@@ -26,6 +26,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
@@ -87,11 +88,20 @@ func run(args []string) error {
 		return fmt.Errorf("loading generation %d: %w", latest.Generation, err)
 	}
 
-	oldNumHiddenLayers := params.NumHiddenLayers()
-	deeper, err := actorcritic.Net2DeeperNet(params, f.atDepth)
+	oldNumHiddenLayers := params.Policy.NumHiddenLayers()
+	// Policy and Value are independent networks as of cRL-go v0.18.0
+	// (see ppo.ActorCriticParams' own doc comment) - each gets the exact
+	// same deepening applied separately, so both stay the same depth as
+	// each other afterward.
+	deeperPolicy, err := actorcritic.Net2DeeperNet(params.Policy, f.atDepth)
 	if err != nil {
-		return fmt.Errorf("deepening generation %d: %w", rec.Generation, err)
+		return fmt.Errorf("deepening generation %d policy branch: %w", rec.Generation, err)
 	}
+	deeperValue, err := actorcritic.Net2DeeperNet(params.Value, f.atDepth)
+	if err != nil {
+		return fmt.Errorf("deepening generation %d value branch: %w", rec.Generation, err)
+	}
+	deeper := &ppo.ActorCriticParams{Policy: deeperPolicy, Value: deeperValue}
 
 	if _, err := lineage.Latest(f.outDir); err == nil {
 		return fmt.Errorf("deepen-checkpoint: %s already has a generation record; refusing to overwrite an existing lineage (pick an empty -out-dir)", f.outDir)
@@ -120,13 +130,13 @@ func run(args []string) error {
 	source := fmt.Sprintf(
 		"deepened from %s generation %d (environment %q) at %s\nhidden layers %d -> %d, new layer inserted at depth %d\n",
 		sourceAbs, rec.Generation, rec.EnvironmentID, newRec.CreatedAt.Format(time.RFC3339),
-		oldNumHiddenLayers, deeper.NumHiddenLayers(), f.atDepth,
+		oldNumHiddenLayers, deeper.Policy.NumHiddenLayers(), f.atDepth,
 	)
 	if err := os.WriteFile(filepath.Join(f.outDir, "source.txt"), []byte(source), 0o644); err != nil {
 		return fmt.Errorf("writing source.txt in %s: %w", f.outDir, err)
 	}
 
-	fmt.Printf("wrote generation 0 in %s: hidden layers %d -> %d (from %s generation %d)\n", f.outDir, oldNumHiddenLayers, deeper.NumHiddenLayers(), f.checkpointDir, rec.Generation)
+	fmt.Printf("wrote generation 0 in %s: hidden layers %d -> %d (from %s generation %d)\n", f.outDir, oldNumHiddenLayers, deeper.Policy.NumHiddenLayers(), f.checkpointDir, rec.Generation)
 
 	if f.verifyProbes > 0 {
 		rng := rand.New(rand.NewPCG(uint64(f.seed), uint64(f.seed)))
@@ -152,28 +162,41 @@ func run(args []string) error {
 // identically-named helper, any nonzero difference here is a red flag:
 // Net2DeeperNet has no noise parameter, so the source and deepened
 // networks should compute the exact same function.
-func verify(orig, deeper *actorcritic.Params, n int, rng *rand.Rand) (maxPolicyDiff, maxValueDiff float64, err error) {
+// verify compares orig and deeper's Policy branches' logits and their
+// Value branches' scalar output separately (two independent networks as
+// of cRL-go v0.18.0 - see ppo.ActorCriticParams' own doc comment), each
+// forward()'d on its own, rather than one combined network's two heads
+// the way this looked before that split.
+func verify(orig, deeper *ppo.ActorCriticParams, n int, rng *rand.Rand) (maxPolicyDiff, maxValueDiff float64, err error) {
 	for i := 0; i < n; i++ {
-		values := make([]float32, orig.InputSize())
+		values := make([]float32, orig.Policy.InputSize())
 		for j := range values {
 			values[j] = float32(rng.NormFloat64())
 		}
 		obs := rl.Observation{Values: values}
 
-		origOut, err := forward(orig, obs)
+		origPolicyOut, err := forward(orig.Policy, obs)
 		if err != nil {
 			return 0, 0, err
 		}
-		deeperOut, err := forward(deeper, obs)
+		deeperPolicyOut, err := forward(deeper.Policy, obs)
 		if err != nil {
 			return 0, 0, err
 		}
-		for k := range origOut.policy {
-			if d := absDiff(origOut.policy[k], deeperOut.policy[k]); d > maxPolicyDiff {
+		origValueOut, err := forward(orig.Value, obs)
+		if err != nil {
+			return 0, 0, err
+		}
+		deeperValueOut, err := forward(deeper.Value, obs)
+		if err != nil {
+			return 0, 0, err
+		}
+		for k := range origPolicyOut.policy {
+			if d := absDiff(origPolicyOut.policy[k], deeperPolicyOut.policy[k]); d > maxPolicyDiff {
 				maxPolicyDiff = d
 			}
 		}
-		if d := absDiff(origOut.value, deeperOut.value); d > maxValueDiff {
+		if d := absDiff(origValueOut.value, deeperValueOut.value); d > maxValueDiff {
 			maxValueDiff = d
 		}
 	}

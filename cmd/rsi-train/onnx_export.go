@@ -12,6 +12,7 @@ import (
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	onnxpb "github.com/reallyoldfogie/cRL-go/pkg/onnx"
 	"github.com/reallyoldfogie/cRL-go/pkg/onnxexport"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/onnxmanifest"
@@ -30,19 +31,23 @@ const onnxExporterVersion = "mc-rsi-trainer/cmd/rsi-train (automatic per-generat
 // authoritative artifact a training run depends on to resume, so a bug
 // in the optional ONNX path must never stall or crash a run — see
 // docs/plans/23-ONNX-support.md.
-func savePlainGeneration(dir string, params *actorcritic.Params, rec lineage.Record, exportONNX bool) error {
+func savePlainGeneration(dir string, params *ppo.ActorCriticParams, rec lineage.Record, exportONNX bool) error {
 	if err := lineage.Save(dir, params, rec, lineage.PlainCodec); err != nil {
 		return err
 	}
 	if !exportONNX {
 		return nil
 	}
-	model, err := onnxexport.ExportFeedforward(params, rec.EnvironmentID)
+	// Policy only: ONNX export is for inference/action-selection, which
+	// has never needed the value branch - same judgment call as
+	// leapfrog.PlainSeams.NewActor's own.
+	policy := params.Policy
+	model, err := onnxexport.ExportFeedforward(policy, rec.EnvironmentID)
 	if err != nil {
 		log.Printf("generation %d: ONNX export failed (training continues): %v", rec.Generation, err)
 		return nil
 	}
-	if err := exportGenerationONNX(dir, rec, model, params.InputSize(), params.HiddenSize(), params.NumHiddenLayers(), params.OutputSize()); err != nil {
+	if err := exportGenerationONNX(dir, rec, model, policy.InputSize(), policy.HiddenSize(), policy.NumHiddenLayers(), policy.OutputSize()); err != nil {
 		log.Printf("generation %d: ONNX export failed (training continues): %v", rec.Generation, err)
 	}
 	return nil

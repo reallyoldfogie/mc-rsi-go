@@ -6,6 +6,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/onnxinfer"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/onnxmanifest"
@@ -18,7 +19,8 @@ func TestRunExportsFeedforwardCheckpoint(t *testing.T) {
 	outDir := t.TempDir()
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 6, 5, 4, 2)
+	plain := actorcritic.NewParams(rng, 6, 5, 4, 2)
+	params := &ppo.ActorCriticParams{Policy: plain, Value: plain}
 	if err := lineage.Save(checkpointDir, params, lineage.Record{
 		Generation:           0,
 		ParentGeneration:     -1,

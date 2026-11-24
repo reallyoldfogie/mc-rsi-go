@@ -10,6 +10,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	mcconfig "github.com/reallyoldfogie/mc-agent/config"
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
@@ -402,14 +403,14 @@ func TestLoadOrInitTeacherCreatesAndPersistsGenerationZero(t *testing.T) {
 	params, rec, err := loadOrInitTeacher(dir, environmentID, observationSize, hiddenSize, actionSpace, 2)
 	require.NoError(t, err)
 	require.NotNil(t, params)
-	assert.Equal(t, 2, params.NumHiddenLayers())
+	assert.Equal(t, 2, params.Policy.NumHiddenLayers())
 	assert.Equal(t, 0, rec.Generation)
 	assert.Equal(t, -1, rec.ParentGeneration)
 	assert.Equal(t, lineage.ProvenanceLeapfrog, rec.Provenance)
 	assert.Equal(t, environmentID, rec.EnvironmentID)
-	assert.Equal(t, observationSize, params.InputSize())
-	assert.Equal(t, hiddenSize, params.HiddenSize())
-	assert.Equal(t, actionSpace, params.OutputSize())
+	assert.Equal(t, observationSize, params.Policy.InputSize())
+	assert.Equal(t, hiddenSize, params.Policy.HiddenSize())
+	assert.Equal(t, actionSpace, params.Policy.OutputSize())
 
 	// A fresh call to lineage.Latest against the same dir must now find
 	// exactly the generation just persisted, not report "no generation
@@ -435,7 +436,7 @@ func TestLoadOrInitTeacherResumesExistingLatestGeneration(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, firstRec.CreatedAt.Unix(), secondRec.CreatedAt.Unix())
-	assert.Equal(t, first.Hidden[0].W.Data, second.Hidden[0].W.Data, "second call must resume the exact same persisted weights, not a fresh random init")
+	assert.Equal(t, first.Policy.Hidden[0].W.Data, second.Policy.Hidden[0].W.Data, "second call must resume the exact same persisted weights, not a fresh random init")
 }
 
 // TestLoadOrInitTeacherHonorsNumHiddenLayersWhenInitializingFresh is the
@@ -448,7 +449,7 @@ func TestLoadOrInitTeacherHonorsNumHiddenLayersWhenInitializingFresh(t *testing.
 
 	params, _, err := loadOrInitTeacher(dir, environmentID, observationSize, hiddenSize, actionSpace, 4)
 	require.NoError(t, err)
-	assert.Equal(t, 4, params.NumHiddenLayers())
+	assert.Equal(t, 4, params.Policy.NumHiddenLayers())
 }
 
 // TestLoadOrInitTeacherIgnoresNumHiddenLayersWhenResuming confirms the
@@ -463,11 +464,11 @@ func TestLoadOrInitTeacherIgnoresNumHiddenLayersWhenResuming(t *testing.T) {
 
 	first, _, err := loadOrInitTeacher(dir, environmentID, observationSize, hiddenSize, actionSpace, 3)
 	require.NoError(t, err)
-	require.Equal(t, 3, first.NumHiddenLayers())
+	require.Equal(t, 3, first.Policy.NumHiddenLayers())
 
 	second, _, err := loadOrInitTeacher(dir, environmentID, observationSize, hiddenSize, actionSpace, 5)
 	require.NoError(t, err)
-	assert.Equal(t, 3, second.NumHiddenLayers(), "an existing generation's own depth must win over whatever -hidden-layers a later run passes")
+	assert.Equal(t, 3, second.Policy.NumHiddenLayers(), "an existing generation's own depth must win over whatever -hidden-layers a later run passes")
 }
 
 func TestParseFlagsDefaultsHiddenLayersToTwoAndAcceptsAnOverride(t *testing.T) {
@@ -495,11 +496,14 @@ func TestLoadOrInitTeacherAndHealthHandleADeepenedCheckpoint(t *testing.T) {
 	teacherDir := t.TempDir()
 	teacher, _, err := loadOrInitTeacher(teacherDir, environmentID, observationSize, hiddenSize, actionSpace, 2)
 	require.NoError(t, err)
-	require.Equal(t, 2, teacher.NumHiddenLayers(), "sanity: loadOrInitTeacher's own fresh networks are 2 hidden layers today")
+	require.Equal(t, 2, teacher.Policy.NumHiddenLayers(), "sanity: loadOrInitTeacher's own fresh networks are 2 hidden layers today")
 
-	deeper, err := actorcritic.Net2DeeperNet(teacher, 1)
+	deeperPolicy, err := actorcritic.Net2DeeperNet(teacher.Policy, 1)
 	require.NoError(t, err)
-	require.Equal(t, 3, deeper.NumHiddenLayers())
+	deeperValue, err := actorcritic.Net2DeeperNet(teacher.Value, 1)
+	require.NoError(t, err)
+	deeper := &ppo.ActorCriticParams{Policy: deeperPolicy, Value: deeperValue}
+	require.Equal(t, 3, deeper.Policy.NumHiddenLayers())
 
 	deepenedDir := t.TempDir()
 	require.NoError(t, lineage.Save(deepenedDir, deeper, lineage.Record{
@@ -512,11 +516,11 @@ func TestLoadOrInitTeacherAndHealthHandleADeepenedCheckpoint(t *testing.T) {
 	loaded, rec, err := loadOrInitTeacher(deepenedDir, environmentID, observationSize, hiddenSize, actionSpace, 2)
 	require.NoError(t, err)
 	assert.Equal(t, 0, rec.Generation)
-	assert.Equal(t, 3, loaded.NumHiddenLayers())
-	assert.Equal(t, observationSize, loaded.InputSize())
-	assert.Equal(t, actionSpace, loaded.OutputSize())
+	assert.Equal(t, 3, loaded.Policy.NumHiddenLayers())
+	assert.Equal(t, observationSize, loaded.Policy.InputSize())
+	assert.Equal(t, actionSpace, loaded.Policy.OutputSize())
 
-	health := nethealth.Measure(loaded)
+	health := nethealth.Measure(loaded.Policy)
 	assert.Len(t, health.LayerActive, 3)
 	assert.False(t, health.Dead(), "a freshly-deepened (function-preserving) network must still look healthy")
 }
@@ -591,7 +595,7 @@ func TestLoadOrInitTeacherRecurrentWarmStartsFromANonRecurrentGeneration(t *test
 	assert.Equal(t, plainRec.Generation, rec.ParentGeneration)
 	assert.Equal(t, lineage.ProvenanceWarmStarted, rec.Provenance)
 	assert.True(t, rec.Recurrent)
-	assert.Equal(t, plain.Hidden[0].W.Data, warmStarted.Trunk.Hidden[0].W.Data, "the warm-started trunk must reuse the source's exact trained weights")
+	assert.Equal(t, plain.Policy.Hidden[0].W.Data, warmStarted.Trunk.Hidden[0].W.Data, "the warm-started trunk must reuse the source's exact trained weights")
 
 	after, err := os.ReadFile(filepath.Join(dir, "generation-000000000-params.json"))
 	require.NoError(t, err)

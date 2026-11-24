@@ -29,6 +29,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	crlconfig "github.com/reallyoldfogie/cRL-go/pkg/config"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 
 	"github.com/reallyoldfogie/mc-agent/actions"
@@ -94,11 +95,13 @@ func TestRoundAgainstLiveRlenv(t *testing.T) {
 
 	rng := rand.New(rand.NewPCG(1, 2))
 	const hiddenSize = 16
-	teacherParams := actorcritic.NewParams(rng, env.ObservationSize(), hiddenSize, env.ActionSpace(), 2)
+	plainTeacherParams := actorcritic.NewParams(rng, env.ObservationSize(), hiddenSize, env.ActionSpace(), 2)
+	teacherParams := &ppo.ActorCriticParams{Policy: plainTeacherParams, Value: plainTeacherParams}
 
-	cfg := leapfrog.Config[*actorcritic.Params]{
+	cfg := leapfrog.Config[*ppo.ActorCriticParams]{
 		Trainer: crlconfig.Settings{
-			RolloutSize: 2,
+			RolloutSize:        2,
+			UpdateReservedCPUs: 1,
 			// Deliberately short: this test's job is to prove the
 			// wiring works end to end against a real bot session, not
 			// to produce a meaningfully trained policy — a real

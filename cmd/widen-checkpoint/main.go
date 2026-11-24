@@ -24,6 +24,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
@@ -97,16 +98,26 @@ func run(args []string) error {
 		return fmt.Errorf("loading generation %d: %w", latest.Generation, err)
 	}
 
-	oldHiddenSize := params.HiddenSize()
+	oldHiddenSize := params.Policy.HiddenSize()
 	if f.newHiddenSize <= oldHiddenSize {
 		return fmt.Errorf("widen-checkpoint: -new-hidden-size %d must be greater than generation %d's current hidden size %d", f.newHiddenSize, rec.Generation, oldHiddenSize)
 	}
 
+	// Policy and Value are independent networks as of cRL-go v0.18.0
+	// (see ppo.ActorCriticParams' own doc comment) - each gets the exact
+	// same widening applied separately (off the same continuing rng, one
+	// draw per branch, same convention as loadOrInitTeacher's own fresh
+	// init), so both stay the same width as each other afterward.
 	rng := rand.New(rand.NewPCG(uint64(f.seed), uint64(f.seed)))
-	wide, err := actorcritic.Net2WiderNet(params, f.newHiddenSize, float32(f.noiseStd), rng)
+	widePolicy, err := actorcritic.Net2WiderNet(params.Policy, f.newHiddenSize, float32(f.noiseStd), rng)
 	if err != nil {
-		return fmt.Errorf("widening generation %d: %w", rec.Generation, err)
+		return fmt.Errorf("widening generation %d policy branch: %w", rec.Generation, err)
 	}
+	wideValue, err := actorcritic.Net2WiderNet(params.Value, f.newHiddenSize, float32(f.noiseStd), rng)
+	if err != nil {
+		return fmt.Errorf("widening generation %d value branch: %w", rec.Generation, err)
+	}
+	wide := &ppo.ActorCriticParams{Policy: widePolicy, Value: wideValue}
 
 	if _, err := lineage.Latest(f.outDir); err == nil {
 		return fmt.Errorf("widen-checkpoint: %s already has a generation record; refusing to overwrite an existing lineage (pick an empty -out-dir)", f.outDir)
@@ -163,28 +174,36 @@ func run(args []string) error {
 // output — a quick sanity check that widening didn't do something wildly
 // different from what Net2WiderNet promises, not a substitute for that
 // package's own tests.
-func verify(orig, wide *actorcritic.Params, n int, rng *rand.Rand) (maxPolicyDiff, maxValueDiff float64, err error) {
+func verify(orig, wide *ppo.ActorCriticParams, n int, rng *rand.Rand) (maxPolicyDiff, maxValueDiff float64, err error) {
 	for i := 0; i < n; i++ {
-		values := make([]float32, orig.InputSize())
+		values := make([]float32, orig.Policy.InputSize())
 		for j := range values {
 			values[j] = float32(rng.NormFloat64())
 		}
 		obs := rl.Observation{Values: values}
 
-		origOut, err := forward(orig, obs)
+		origPolicyOut, err := forward(orig.Policy, obs)
 		if err != nil {
 			return 0, 0, err
 		}
-		wideOut, err := forward(wide, obs)
+		widePolicyOut, err := forward(wide.Policy, obs)
 		if err != nil {
 			return 0, 0, err
 		}
-		for k := range origOut.policy {
-			if d := absDiff(origOut.policy[k], wideOut.policy[k]); d > maxPolicyDiff {
+		origValueOut, err := forward(orig.Value, obs)
+		if err != nil {
+			return 0, 0, err
+		}
+		wideValueOut, err := forward(wide.Value, obs)
+		if err != nil {
+			return 0, 0, err
+		}
+		for k := range origPolicyOut.policy {
+			if d := absDiff(origPolicyOut.policy[k], widePolicyOut.policy[k]); d > maxPolicyDiff {
 				maxPolicyDiff = d
 			}
 		}
-		if d := absDiff(origOut.value, wideOut.value); d > maxValueDiff {
+		if d := absDiff(origValueOut.value, wideValueOut.value); d > maxValueDiff {
 			maxValueDiff = d
 		}
 	}

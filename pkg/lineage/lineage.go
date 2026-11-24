@@ -15,6 +15,7 @@
 package lineage
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -25,6 +26,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 )
 
 // Provenance records how a generation's params came to exist.
@@ -223,18 +225,75 @@ type Codec[P any] struct {
 	Load   func(path string, environmentID string) (P, checkpoint.Metadata, error)
 }
 
-// PlainCodec is the Codec for ordinary actorcritic.Params generations —
-// every generation saved before recurrence existed, and the default for
-// any caller that doesn't train recurrently. Load is the "Expanding"
-// variant (not plain LoadFile): a saved generation whose EnvironmentID
-// differs from what's asked for only by a smaller actions=/obs() count
-// (see actorcritic.ExpandTarget) is widened to fit, zero-padded, rather
-// than rejected outright - see Load's own doc comment below for why
-// this is never a risk for a genuinely different architecture.
-var PlainCodec = Codec[*actorcritic.Params]{
+// PlainCodec is the Codec for ppo.ActorCriticParams generations - the
+// default for any caller that doesn't train recurrently. cRL-go v0.18.0
+// split the plain Trainer's policy/value trunks into two independent
+// *actorcritic.Params (see ActorCriticParams' own doc comment); every
+// generation saved before that change used a single combined
+// *actorcritic.Params instead, which this intentionally cannot load -
+// mirroring cRL-go's own cmd/train-ppo precedent for the identical
+// change (see that command's checkpoints.go): there is no well-defined
+// way to split an already-trained shared trunk back into two
+// independent branches, and this package's own plain (non-recurrent)
+// path is not the one used for real training runs (see
+// pkg/ppo/recurrent_trainer.go), so this was judged an acceptable
+// one-time break rather than added migration complexity for a path
+// with no checkpoints worth preserving.
+//
+// Save/Load write/read Policy and Value as two newline-separated JSON
+// documents in path's own single file, rather than two sibling files -
+// found live, 2026-11-23: Save/saveParamsAtomically's path is a
+// transient per-call temp file it renames into place itself once
+// codec.Save returns, not a stable name a caller-side sibling-path trick
+// can derive anything useful from (every caller of Codec.Save/Load gets
+// this same one-path-in-one-file-out contract; splitting into two files
+// here would need a second, parallel temp-then-rename of its own, which
+// is exactly what this file's existing machinery already does once, for
+// one path, and shouldn't need to do twice). json.Encoder.Encode (what
+// *actorcritic.Params.Save already uses) always appends exactly one
+// trailing newline per call, so writing Policy then Value in sequence
+// produces precisely two lines to split on - no envelope format needed.
+// Each branch is still loaded via the unchanged, single-params
+// actorcritic.LoadExpanding (same "Expanding" widening behavior that
+// function's own doc comment describes, applied to each branch
+// independently - this package's own LoadFileExpanding, which opens a
+// path itself, doesn't fit here since both branches share one already-
+// open file). metadata is identical for both (the caller only ever has
+// one checkpoint.Metadata to save), so Load reads it from the policy
+// line and discards the value line's own copy rather than merging two
+// values that should always agree.
+var PlainCodec = Codec[*ppo.ActorCriticParams]{
 	Suffix: "",
-	Save:   actorcritic.SaveFile,
-	Load:   actorcritic.LoadFileExpanding,
+	Save: func(path string, params *ppo.ActorCriticParams, environmentID string, metadata checkpoint.Metadata) error {
+		f, err := os.Create(path)
+		if err != nil {
+			return fmt.Errorf("lineage: creating %s: %w", path, err)
+		}
+		defer f.Close()
+		if err := params.Policy.Save(f, environmentID, metadata); err != nil {
+			return err
+		}
+		return params.Value.Save(f, environmentID, metadata)
+	},
+	Load: func(path string, environmentID string) (*ppo.ActorCriticParams, checkpoint.Metadata, error) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, checkpoint.Metadata{}, fmt.Errorf("lineage: reading %s: %w", path, err)
+		}
+		nl := bytes.IndexByte(raw, '\n')
+		if nl < 0 {
+			return nil, checkpoint.Metadata{}, fmt.Errorf("lineage: %s: expected two newline-separated JSON documents (policy, value), found one", path)
+		}
+		policy, metadata, err := actorcritic.LoadExpanding(bytes.NewReader(raw[:nl]), environmentID)
+		if err != nil {
+			return nil, checkpoint.Metadata{}, err
+		}
+		value, _, err := actorcritic.LoadExpanding(bytes.NewReader(raw[nl+1:]), environmentID)
+		if err != nil {
+			return nil, checkpoint.Metadata{}, err
+		}
+		return &ppo.ActorCriticParams{Policy: policy, Value: value}, metadata, nil
+	},
 }
 
 // RecurrentCodec is the Codec for actorcritic.RecurrentParams

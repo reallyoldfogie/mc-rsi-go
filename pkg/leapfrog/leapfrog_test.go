@@ -22,7 +22,7 @@ import (
 // for why this is worth testing in isolation from a full Round.
 func TestDecideWinner(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	studentParams := actorcritic.NewParams(rng, 4, 4, 2, 2)
+	studentParams := plainTestParams(rng, 4, 4, 2, 2)
 
 	tests := []struct {
 		name          string
@@ -50,16 +50,16 @@ func TestDecideWinner(t *testing.T) {
 }
 
 func TestConfigValidateRejectsNonPositiveFields(t *testing.T) {
-	base := Config[*actorcritic.Params]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
+	base := Config[*ppo.ActorCriticParams]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
 
 	tests := []struct {
 		name string
-		cfg  Config[*actorcritic.Params]
+		cfg  Config[*ppo.ActorCriticParams]
 	}{
-		{"zero epochs per generation", Config[*actorcritic.Params]{EpochsPerGeneration: 0, EvalEpisodes: 1, EvalEpisodeLen: 1}},
-		{"negative epochs per generation", Config[*actorcritic.Params]{EpochsPerGeneration: -1, EvalEpisodes: 1, EvalEpisodeLen: 1}},
-		{"zero eval episodes", Config[*actorcritic.Params]{EpochsPerGeneration: 1, EvalEpisodes: 0, EvalEpisodeLen: 1}},
-		{"zero eval episode length", Config[*actorcritic.Params]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 0}},
+		{"zero epochs per generation", Config[*ppo.ActorCriticParams]{EpochsPerGeneration: 0, EvalEpisodes: 1, EvalEpisodeLen: 1}},
+		{"negative epochs per generation", Config[*ppo.ActorCriticParams]{EpochsPerGeneration: -1, EvalEpisodes: 1, EvalEpisodeLen: 1}},
+		{"zero eval episodes", Config[*ppo.ActorCriticParams]{EpochsPerGeneration: 1, EvalEpisodes: 0, EvalEpisodeLen: 1}},
+		{"zero eval episode length", Config[*ppo.ActorCriticParams]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 0}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,9 +103,9 @@ func TestRoundEndToEndAgainstGridworld(t *testing.T) {
 
 	if result.StudentWon {
 		require.NotNil(t, result.StudentParams, "a winning Student must return its params")
-		assert.Equal(t, teacherParams.InputSize(), result.StudentParams.InputSize())
-		assert.Equal(t, teacherParams.HiddenSize(), result.StudentParams.HiddenSize())
-		assert.Equal(t, teacherParams.OutputSize(), result.StudentParams.OutputSize())
+		assert.Equal(t, teacherParams.Policy.InputSize(), result.StudentParams.Policy.InputSize())
+		assert.Equal(t, teacherParams.Policy.HiddenSize(), result.StudentParams.Policy.HiddenSize())
+		assert.Equal(t, teacherParams.Policy.OutputSize(), result.StudentParams.Policy.OutputSize())
 	} else {
 		assert.Nil(t, result.StudentParams)
 	}
@@ -114,7 +114,7 @@ func TestRoundEndToEndAgainstGridworld(t *testing.T) {
 // TestRoundEndToEndAgainstGridworldRecurrent mirrors
 // TestRoundEndToEndAgainstGridworld exactly, but trains and evaluates
 // *actorcritic.RecurrentParams via RecurrentSeams instead of
-// *actorcritic.Params via PlainSeams — the smoke test confirming Round's
+// *ppo.ActorCriticParams via PlainSeams — the smoke test confirming Round's
 // generic core actually works for both type arguments, not just the one
 // every other test here exercises.
 func TestRoundEndToEndAgainstGridworldRecurrent(t *testing.T) {
@@ -177,7 +177,7 @@ func TestRoundCallsOnEpochOncePerStudentTrainingEpoch(t *testing.T) {
 	cfg.EpochsPerGeneration = 3
 
 	var seenEpochs []int
-	cfg.OnEpoch = func(stats ppo.EpochStats, params *actorcritic.Params) {
+	cfg.OnEpoch = func(stats ppo.EpochStats, params *ppo.ActorCriticParams) {
 		require.NotNil(t, params)
 		seenEpochs = append(seenEpochs, stats.Epoch)
 	}
@@ -197,7 +197,7 @@ func TestRoundCallsOnEpochOncePerStudentTrainingEpoch(t *testing.T) {
 // budget (so resuming at epoch 19 of 21 runs epochs 19 and 20).
 func TestRoundResumesStudentFromConfigInsteadOfCloningTeacher(t *testing.T) {
 	env, teacherParams := newTestGridEnv(t)
-	resumeParams := teacherParams.Snapshot()
+	resumeParams := PlainSeams.Snapshot(teacherParams)
 	cfg := testConfig(env)
 	cfg.EpochsPerGeneration = 21
 	cfg.ResumeStudent = resumeParams
@@ -205,10 +205,10 @@ func TestRoundResumesStudentFromConfigInsteadOfCloningTeacher(t *testing.T) {
 
 	var seenEpochs []int
 	var sawResumedParamsFirst bool
-	cfg.OnEpoch = func(stats ppo.EpochStats, params *actorcritic.Params) {
+	cfg.OnEpoch = func(stats ppo.EpochStats, params *ppo.ActorCriticParams) {
 		seenEpochs = append(seenEpochs, stats.Epoch)
 		if len(seenEpochs) == 1 {
-			sawResumedParamsFirst = params == resumeParams
+			sawResumedParamsFirst = params.Policy == resumeParams.Policy && params.Value == resumeParams.Value
 		}
 	}
 
@@ -308,11 +308,11 @@ func TestRoundResumedPastTheEpochBudgetSkipsTrainingAndStillEvaluates(t *testing
 	env, teacherParams := newTestGridEnv(t)
 	cfg := testConfig(env)
 	cfg.EpochsPerGeneration = 50
-	cfg.ResumeStudent = teacherParams.Snapshot()
+	cfg.ResumeStudent = PlainSeams.Snapshot(teacherParams)
 	cfg.ResumeStudentStartEpoch = 101
 
 	var seenEpochs []int
-	cfg.OnEpoch = func(stats ppo.EpochStats, _ *actorcritic.Params) {
+	cfg.OnEpoch = func(stats ppo.EpochStats, _ *ppo.ActorCriticParams) {
 		seenEpochs = append(seenEpochs, stats.Epoch)
 	}
 
@@ -344,9 +344,9 @@ func TestRoundEndToEndAgainstMultipleGridworlds(t *testing.T) {
 
 	if result.StudentWon {
 		require.NotNil(t, result.StudentParams, "a winning Student must return its params")
-		assert.Equal(t, teacherParams.InputSize(), result.StudentParams.InputSize())
-		assert.Equal(t, teacherParams.HiddenSize(), result.StudentParams.HiddenSize())
-		assert.Equal(t, teacherParams.OutputSize(), result.StudentParams.OutputSize())
+		assert.Equal(t, teacherParams.Policy.InputSize(), result.StudentParams.Policy.InputSize())
+		assert.Equal(t, teacherParams.Policy.HiddenSize(), result.StudentParams.Policy.HiddenSize())
+		assert.Equal(t, teacherParams.Policy.OutputSize(), result.StudentParams.Policy.OutputSize())
 	} else {
 		assert.Nil(t, result.StudentParams)
 	}
@@ -370,7 +370,7 @@ func TestRoundWithStudentCandidatesEndToEnd(t *testing.T) {
 	assert.False(t, isNaN32(result.StudentReward))
 	if result.StudentWon {
 		require.NotNil(t, result.StudentParams)
-		assert.Equal(t, teacherParams.InputSize(), result.StudentParams.InputSize())
+		assert.Equal(t, teacherParams.Policy.InputSize(), result.StudentParams.Policy.InputSize())
 	} else {
 		assert.Nil(t, result.StudentParams, "an all-loss round must report nil params, same as the single-candidate path")
 	}
@@ -423,7 +423,7 @@ func TestTrainCandidatesOnlyCandidateZeroCallsSharedHooks(t *testing.T) {
 	cfg.StudentCandidates = 4
 	cfg.EpochsPerGeneration = 3
 	var onEpochCalls atomic.Int32
-	cfg.OnEpoch = func(stats ppo.EpochStats, params *actorcritic.Params) {
+	cfg.OnEpoch = func(stats ppo.EpochStats, params *ppo.ActorCriticParams) {
 		onEpochCalls.Add(1)
 	}
 	rng := rand.New(rand.NewPCG(7, 11))
@@ -464,8 +464,8 @@ func TestSplitEnvsSlicesAreDisjoint(t *testing.T) {
 }
 
 func TestBetterCandidatePrefersAWinnerOverALoserRegardlessOfMargin(t *testing.T) {
-	winner := Result[*actorcritic.Params]{StudentWon: true, MeanDiff: 0.01}
-	loser := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: 100}
+	winner := Result[*ppo.ActorCriticParams]{StudentWon: true, MeanDiff: 0.01}
+	loser := Result[*ppo.ActorCriticParams]{StudentWon: false, MeanDiff: 100}
 	assert.True(t, betterCandidate(winner, loser))
 	assert.False(t, betterCandidate(loser, winner))
 }
@@ -484,15 +484,15 @@ func TestRoundWithCandidateSeedsClonesFromTheSeedNotTheTeacher(t *testing.T) {
 	// doesn't have that constraint, so it's the one architectural knob
 	// that can safely differ from the teacher's here to prove which one
 	// a candidate actually cloned from.
-	seed := actorcritic.NewParams(rand.New(rand.NewPCG(99, 1)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 3)
-	cfg.CandidateSeeds = []*actorcritic.Params{seed, seed}
-	require.NotEqual(t, teacherParams.NumHiddenLayers(), seed.NumHiddenLayers())
+	seed := plainTestParams(rand.New(rand.NewPCG(99, 1)), teacherParams.Policy.InputSize(), 8, teacherParams.Policy.OutputSize(), 3)
+	cfg.CandidateSeeds = []*ppo.ActorCriticParams{seed, seed}
+	require.NotEqual(t, teacherParams.Policy.NumHiddenLayers(), seed.Policy.NumHiddenLayers())
 
 	result, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(7, 11)))
 	require.NoError(t, err)
 	if result.StudentWon {
 		require.NotNil(t, result.StudentParams)
-		assert.Equal(t, seed.NumHiddenLayers(), result.StudentParams.NumHiddenLayers(), "a winning candidate must have been cloned from the seed's architecture, not the teacher's")
+		assert.Equal(t, seed.Policy.NumHiddenLayers(), result.StudentParams.Policy.NumHiddenLayers(), "a winning candidate must have been cloned from the seed's architecture, not the teacher's")
 	}
 }
 
@@ -500,8 +500,8 @@ func TestTrainCandidatesWrapsSeedsShorterThanCandidateCount(t *testing.T) {
 	envs, teacherParams := newTestGridEnvPool(t, 4)
 	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
 	cfg.StudentCandidates = 4
-	seed := actorcritic.NewParams(rand.New(rand.NewPCG(99, 1)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 2)
-	cfg.CandidateSeeds = []*actorcritic.Params{seed} // one seed, four candidates - must wrap, not index out of range.
+	seed := plainTestParams(rand.New(rand.NewPCG(99, 1)), teacherParams.Policy.InputSize(), 8, teacherParams.Policy.OutputSize(), 2)
+	cfg.CandidateSeeds = []*ppo.ActorCriticParams{seed} // one seed, four candidates - must wrap, not index out of range.
 
 	assert.NotPanics(t, func() {
 		_, err := Round(context.Background(), envs, teacherParams, cfg, PlainSeams, rand.New(rand.NewPCG(7, 11)))
@@ -513,7 +513,7 @@ func TestCompareDeclaresTheHigherScoringParamsTheWinner(t *testing.T) {
 	envs, teacherParams := newTestGridEnvPool(t, 1)
 	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
 	rng := rand.New(rand.NewPCG(7, 11))
-	student := actorcritic.NewParams(rand.New(rand.NewPCG(3, 4)), teacherParams.InputSize(), 8, teacherParams.OutputSize(), 2)
+	student := plainTestParams(rand.New(rand.NewPCG(3, 4)), teacherParams.Policy.InputSize(), 8, teacherParams.Policy.OutputSize(), 2)
 
 	result, err := Compare(context.Background(), envs, teacherParams, student, cfg, PlainSeams, rng)
 	require.NoError(t, err)
@@ -529,10 +529,10 @@ func TestCompareRejectsNilParams(t *testing.T) {
 	cfg := testConfig(envs[0].(*gridworldenv.Adapter))
 	rng := rand.New(rand.NewPCG(7, 11))
 
-	_, err := Compare[*actorcritic.Params](context.Background(), envs, nil, teacherParams, cfg, PlainSeams, rng)
+	_, err := Compare[*ppo.ActorCriticParams](context.Background(), envs, nil, teacherParams, cfg, PlainSeams, rng)
 	assert.Error(t, err)
 
-	_, err = Compare(context.Background(), envs, teacherParams, (*actorcritic.Params)(nil), cfg, PlainSeams, rng)
+	_, err = Compare(context.Background(), envs, teacherParams, (*ppo.ActorCriticParams)(nil), cfg, PlainSeams, rng)
 	assert.Error(t, err)
 }
 
@@ -544,8 +544,8 @@ func TestCompareRejectsEmptyEnvs(t *testing.T) {
 }
 
 func TestBetterCandidatePrefersTheLargerMeanDiffAmongAgreeingResults(t *testing.T) {
-	better := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -1}
-	worse := Result[*actorcritic.Params]{StudentWon: false, MeanDiff: -5}
+	better := Result[*ppo.ActorCriticParams]{StudentWon: false, MeanDiff: -1}
+	worse := Result[*ppo.ActorCriticParams]{StudentWon: false, MeanDiff: -5}
 	assert.True(t, betterCandidate(better, worse))
 	assert.False(t, betterCandidate(worse, better))
 }
@@ -603,8 +603,8 @@ func TestRoundSkipsResumedEvaluationEpisodesAndReportsOnlyFreshOnes(t *testing.T
 // newTestGridEnv builds a small, deterministic gridworldenv instance
 // (gridworldenv's own layout is fixed regardless of rng — see
 // pkg/reinforce.EnvFactory's doc comment in cRL-go) plus a freshly
-// initialized *actorcritic.Params shaped to match it.
-func newTestGridEnv(t *testing.T) (*gridworldenv.Adapter, *actorcritic.Params) {
+// initialized *ppo.ActorCriticParams shaped to match it.
+func newTestGridEnv(t *testing.T) (*gridworldenv.Adapter, *ppo.ActorCriticParams) {
 	t.Helper()
 
 	const gridSize = 4 // 2x2 grid: smallest valid perfect-square size.
@@ -613,7 +613,7 @@ func newTestGridEnv(t *testing.T) (*gridworldenv.Adapter, *actorcritic.Params) {
 	env := gridworldenv.NewAdapter(rawEnv)
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	teacherParams := actorcritic.NewParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
+	teacherParams := plainTestParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
 	return env, teacherParams
 }
 
@@ -621,7 +621,7 @@ func newTestGridEnv(t *testing.T) (*gridworldenv.Adapter, *actorcritic.Params) {
 // (mirroring newTestGridEnv, but n separate envs rather than one)
 // sharing a single teacherParams, for exercising Round/trainStudent's
 // len(envs) > 1 (ppo.NewWithPersistentEnvPool) branch.
-func newTestGridEnvPool(t *testing.T, n int) ([]rl.Environment, *actorcritic.Params) {
+func newTestGridEnvPool(t *testing.T, n int) ([]rl.Environment, *ppo.ActorCriticParams) {
 	t.Helper()
 
 	const gridSize = 4 // 2x2 grid: smallest valid perfect-square size.
@@ -636,30 +636,31 @@ func newTestGridEnvPool(t *testing.T, n int) ([]rl.Environment, *actorcritic.Par
 	}
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	teacherParams := actorcritic.NewParams(rng, observationSize, 8, actionSpace, 2)
+	teacherParams := plainTestParams(rng, observationSize, 8, actionSpace, 2)
 	return envs, teacherParams
 }
 
 // testConfig returns a Config sized for a fast unit test: one training
 // epoch over a two-trajectory rollout, two short evaluation episodes per
 // side.
-func testConfig(env *gridworldenv.Adapter) Config[*actorcritic.Params] {
-	return Config[*actorcritic.Params]{
+func testConfig(env *gridworldenv.Adapter) Config[*ppo.ActorCriticParams] {
+	return Config[*ppo.ActorCriticParams]{
 		Trainer: config.Settings{
-			RolloutSize:   2,
-			EpisodeLen:    10,
-			Gamma:         0.99,
-			LearningRate:  0.05,
-			GridSize:      4, // must be a perfect square (config.Settings.Validate) even though env, not GridSize, is what's actually driven — see Config.Trainer's own doc comment.
-			HiddenSize:    8,
-			Seed:          42,
-			Workers:       1,
-			ClipEpsilon:   0.2,
-			EntropyCoef:   0.01,
-			ValueCoef:     0.5,
-			GAELambda:     0.95,
-			PPOEpochs:     1,
-			MinibatchSize: 4,
+			RolloutSize:        2,
+			EpisodeLen:         10,
+			Gamma:              0.99,
+			LearningRate:       0.05,
+			GridSize:           4, // must be a perfect square (config.Settings.Validate) even though env, not GridSize, is what's actually driven — see Config.Trainer's own doc comment.
+			HiddenSize:         8,
+			Seed:               42,
+			Workers:            1,
+			ClipEpsilon:        0.2,
+			EntropyCoef:        0.01,
+			ValueCoef:          0.5,
+			GAELambda:          0.95,
+			PPOEpochs:          1,
+			MinibatchSize:      4,
+			UpdateReservedCPUs: 1,
 		},
 		EpochsPerGeneration: 1,
 		EvalEpisodes:        2,
@@ -704,7 +705,7 @@ func episodeResults(rewards ...float32) []EpisodeResult {
 func TestEvaluateAllRunsEveryEnvironmentAndKeepsPerEnvironmentOrder(t *testing.T) {
 	a := &scriptedEnv{rewards: []float32{1, 2, 3}}
 	b := &scriptedEnv{rewards: []float32{10, 20, 30}}
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 
 	scores, err := evaluateAll(context.Background(), []rl.Environment{a, b}, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), nil, nil)
 	require.NoError(t, err)
@@ -730,7 +731,7 @@ func TestEvaluateAllRunsEveryEnvironmentAndKeepsPerEnvironmentOrder(t *testing.T
 // from env.
 func TestEvaluateSkipsAlreadyResumedEpisodes(t *testing.T) {
 	env := &scriptedEnv{rewards: []float32{99}}
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 	resumed := episodeResults(1, 2)
 
 	results, err := evaluate(context.Background(), env, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, nil)
@@ -750,7 +751,7 @@ func TestEvaluateSkipsAlreadyResumedEpisodes(t *testing.T) {
 // slots line up with evaluateAll's own indexing.
 func TestEvaluateReportsOnlyFreshEpisodesToOnEpisode(t *testing.T) {
 	env := &scriptedEnv{rewards: []float32{7, 8}}
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 	resumed := episodeResults(1)
 
 	type call struct {
@@ -774,7 +775,7 @@ func TestEvaluateReportsOnlyFreshEpisodesToOnEpisode(t *testing.T) {
 // summarizeRound pairs by index and would otherwise panic on.
 func TestEvaluateTruncatesResumedLongerThanEpisodes(t *testing.T) {
 	env := &scriptedEnv{rewards: []float32{99}}
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 	resumed := episodeResults(1, 2, 3, 4, 5)
 
 	results, err := evaluate(context.Background(), env, params, 3, 5, true, PlainSeams, rand.New(rand.NewPCG(3, 4)), resumed, nil)
@@ -792,7 +793,7 @@ func TestEvaluateTruncatesResumedLongerThanEpisodes(t *testing.T) {
 func TestEvaluateAllPropagatesPerEnvironmentResumeAndCallback(t *testing.T) {
 	a := &scriptedEnv{rewards: []float32{100}}
 	b := &scriptedEnv{rewards: []float32{200, 201}}
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 	resumed := [][]EpisodeResult{episodeResults(1)} // only env 0 has anything resumed
 
 	type call struct {
@@ -822,11 +823,11 @@ func TestEvaluateAllPropagatesPerEnvironmentResumeAndCallback(t *testing.T) {
 // TestSummarizeRoundPairedStatistics: the paired difference, its standard
 // error and the win rules, on hand-computable numbers.
 func TestSummarizeRoundPairedStatistics(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 2, 2)
 	teacher := [][]EpisodeResult{episodeResults(10, 10, 10, 10)}
 	student := [][]EpisodeResult{episodeResults(11, 11, 11, 11)} // +1 every pair: zero spread, so any z-score is beaten
 
-	result := summarizeRound(teacher, student, params, Config[*actorcritic.Params]{})
+	result := summarizeRound(teacher, student, params, Config[*ppo.ActorCriticParams]{})
 	assert.True(t, result.StudentWon)
 	assert.InDelta(t, 1.0, result.MeanDiff, 1e-6)
 	assert.InDelta(t, 0.0, result.DiffStdErr, 1e-6)
@@ -836,19 +837,19 @@ func TestSummarizeRoundPairedStatistics(t *testing.T) {
 	// wildly, so a 1.645 z-score must reject what the plain rule accepts.
 	noisyTeacher := [][]EpisodeResult{episodeResults(10, 10, 10, 10)}
 	noisyStudent := [][]EpisodeResult{episodeResults(20, 0, 18, 6)} // mean 11, diffs +10 -10 +8 -4
-	plain := summarizeRound(noisyTeacher, noisyStudent, params, Config[*actorcritic.Params]{})
+	plain := summarizeRound(noisyTeacher, noisyStudent, params, Config[*ppo.ActorCriticParams]{})
 	assert.True(t, plain.StudentWon, "the unguarded rule promotes on any positive mean difference")
-	guarded := summarizeRound(noisyTeacher, noisyStudent, params, Config[*actorcritic.Params]{WinZScore: 1.645})
+	guarded := summarizeRound(noisyTeacher, noisyStudent, params, Config[*ppo.ActorCriticParams]{WinZScore: 1.645})
 	assert.False(t, guarded.StudentWon, "a +1 mean over a per-pair spread of ~9 is noise, not improvement")
 	assert.Nil(t, guarded.StudentParams, "a rejected Student's params must be dropped")
 
 	// Margin: +1 is not enough when 2 is demanded.
-	assert.False(t, summarizeRound(teacher, student, params, Config[*actorcritic.Params]{MinWinMargin: 2}).StudentWon)
-	assert.True(t, summarizeRound(teacher, student, params, Config[*actorcritic.Params]{MinWinMargin: 1}).StudentWon)
+	assert.False(t, summarizeRound(teacher, student, params, Config[*ppo.ActorCriticParams]{MinWinMargin: 2}).StudentWon)
+	assert.True(t, summarizeRound(teacher, student, params, Config[*ppo.ActorCriticParams]{MinWinMargin: 1}).StudentWon)
 }
 
 func TestConfigValidateRejectsNegativeWinRules(t *testing.T) {
-	base := Config[*actorcritic.Params]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
+	base := Config[*ppo.ActorCriticParams]{EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
 	bad := base
 	bad.WinZScore = -1
 	assert.Error(t, bad.Validate())

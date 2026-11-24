@@ -115,11 +115,14 @@ func run(args []string) error {
 			return fmt.Errorf("loading generation %d: %w", generation, err)
 		}
 		rec = r
-		model, err = onnxexport.ExportFeedforward(params, rec.EnvironmentID)
+		// Policy only: ONNX export is for inference/action-selection,
+		// which has never needed the value branch - same judgment call
+		// as leapfrog.PlainSeams.NewActor's own.
+		model, err = onnxexport.ExportFeedforward(params.Policy, rec.EnvironmentID)
 		if err != nil {
 			return fmt.Errorf("exporting generation %d: %w", generation, err)
 		}
-		inputSize, hiddenSize, numHiddenLayers, outputSize = params.InputSize(), params.HiddenSize(), params.NumHiddenLayers(), params.OutputSize()
+		inputSize, hiddenSize, numHiddenLayers, outputSize = params.Policy.InputSize(), params.Policy.HiddenSize(), params.Policy.NumHiddenLayers(), params.Policy.OutputSize()
 	}
 
 	data, err := proto.Marshal(model)

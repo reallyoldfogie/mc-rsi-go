@@ -6,10 +6,20 @@ import (
 	"testing"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 )
+
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// PlainSeams - Policy and Value share the same underlying
+// *actorcritic.Params here, which is fine since Evaluate only ever
+// reads the Policy branch (see PlainSeams.NewActor).
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
 
 type evaluationTestEnv struct{ done bool }
 
@@ -55,7 +65,7 @@ func (e *reportingTestEnv) CurrentTask() string  { return e.task }
 func (e *reportingTestEnv) DoneReason() string   { return e.doneReason }
 
 func TestEvaluateRecordsTaskAndTerminationReasonFromAnOptionalReporter(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
 	env := &reportingTestEnv{task: "mine", doneReason: "mined", doneAtStep: 1}
 
 	scores, err := Evaluate(context.Background(), []rl.Environment{env}, params, 2, 5, false, PlainSeams, rand.New(rand.NewPCG(3, 4)))
@@ -68,7 +78,7 @@ func TestEvaluateRecordsTaskAndTerminationReasonFromAnOptionalReporter(t *testin
 }
 
 func TestEvaluateClassifiesATimedOutEpisodeDistinctlyFromAnUnreportedDone(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
 
 	timedOut := &reportingTestEnv{task: "goto", doneAtStep: 0}
 	scores, err := Evaluate(context.Background(), []rl.Environment{timedOut}, params, 1, 3, false, PlainSeams, rand.New(rand.NewPCG(3, 4)))
@@ -82,7 +92,7 @@ func TestEvaluateClassifiesATimedOutEpisodeDistinctlyFromAnUnreportedDone(t *tes
 }
 
 func TestEvaluateExposesReadOnlyEvaluation(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
 	scores, err := Evaluate(context.Background(), []rl.Environment{&evaluationTestEnv{}}, params, 3, 5, false, PlainSeams, rand.New(rand.NewPCG(3, 4)))
 	require.NoError(t, err)
 	require.Len(t, scores, 1)

@@ -15,12 +15,25 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// the plain (non-recurrent) checkpoint path - Policy and Value share
+// the same underlying *actorcritic.Params here (unlike a real Trainer's
+// two independently-initialized branches), which is fine for these
+// tests: they exercise saveInterimCheckpoint/saveFinalCheckpoint/
+// loadResumableStudent's own mechanics, not whether Policy and Value
+// actually differ.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
 
 type metricsTestEnvironment struct {
 	stepResult rl.StepResult
@@ -383,11 +396,11 @@ func TestInstrumentedEnvironmentResetGivesUpAfterExhaustingRetries(t *testing.T)
 
 func TestSaveFinalCheckpointPreservesMetadata(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
 	metadata := checkpoint.Metadata{Epoch: 11, BestReturn: 4.5, TotalUpdates: 37}
 
 	require.NoError(t, saveFinalCheckpoint(dir, params, "test-env", metadata, 7))
-	_, loaded, err := actorcritic.LoadFile(filepath.Join(dir, "final.json"), "test-env")
+	_, loaded, err := actorcritic.LoadFile(filepath.Join(dir, "final.policy.json"), "test-env")
 	require.NoError(t, err)
 	require.Equal(t, metadata, loaded)
 
@@ -402,7 +415,7 @@ func TestSaveFinalCheckpointPreservesMetadata(t *testing.T) {
 // about to train against, must be returned.
 func TestLoadResumableStudent_AcceptsAMatchingFinalCheckpoint(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
 	metadata := checkpoint.Metadata{Epoch: 18, BestReturn: 12.19, TotalUpdates: 900}
 	require.NoError(t, saveFinalCheckpoint(dir, params, "test-env", metadata, 7))
 
@@ -429,14 +442,15 @@ func TestLoadResumableStudent_PrefersTheMostRecentlyModifiedFile(t *testing.T) {
 	old := time.Now().Add(-24 * time.Hour)
 	recent := time.Now()
 
-	staleHighEpochParams := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
+	staleHighEpochParams := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
 	require.NoError(t, saveInterimCheckpoint(dir, staleHighEpochParams, "test-env", 49, checkpoint.Metadata{Epoch: 49, BestReturn: 17.16, TotalUpdates: 4812}, 7))
-	stalePath := filepath.Join(dir, "interim-epoch-000000049.json")
-	require.NoError(t, os.Chtimes(stalePath, old, old))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "interim-policy-epoch-000000049.json"), old, old))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "interim-value-epoch-000000049.json"), old, old))
 
-	recentLowEpochParams := actorcritic.NewParams(rand.New(rand.NewPCG(3, 4)), 1, 2, 1, 2)
+	recentLowEpochParams := plainTestParams(rand.New(rand.NewPCG(3, 4)), 1, 2, 1, 2)
 	require.NoError(t, saveFinalCheckpoint(dir, recentLowEpochParams, "test-env", checkpoint.Metadata{Epoch: 18, BestReturn: 12.19, TotalUpdates: 900}, 7))
-	require.NoError(t, os.Chtimes(filepath.Join(dir, "final.json"), recent, recent))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "final.policy.json"), recent, recent))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "final.value.json"), recent, recent))
 
 	resumed, epoch, _ := loadResumableStudent(dir, "test-env", 7)
 	require.NotNil(t, resumed)
@@ -450,7 +464,7 @@ func TestLoadResumableStudent_PrefersTheMostRecentlyModifiedFile(t *testing.T) {
 // though it's otherwise perfectly valid.
 func TestLoadResumableStudent_RejectsAParentGenerationMismatch(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
 	require.NoError(t, saveFinalCheckpoint(dir, params, "test-env", checkpoint.Metadata{Epoch: 18}, 7))
 
 	resumed, epoch, _ := loadResumableStudent(dir, "test-env", 8)
@@ -475,7 +489,7 @@ func TestLoadResumableStudent_NoOpsOnAFreshCheckpointDirectory(t *testing.T) {
 // the next round must not find the finished student's checkpoints.
 func TestClearInterimCheckpointsPreventsResumingAFinishedRound(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 2, 1, 2)
 	require.NoError(t, saveInterimCheckpoint(dir, params, "test-env", 99, checkpoint.Metadata{Epoch: 99}, 7))
 	require.NoError(t, saveFinalCheckpoint(dir, params, "test-env", checkpoint.Metadata{Epoch: 101}, 7))
 	resumed, _, _ := loadResumableStudent(dir, "test-env", 7)
@@ -494,7 +508,7 @@ func TestClearInterimCheckpointsPreventsResumingAFinishedRound(t *testing.T) {
 }
 
 func TestRecordRoundEvaluationPublishesTheStatisticsThePromotionRestsOn(t *testing.T) {
-	recordRoundEvaluation(leapfrog.Result[*actorcritic.Params]{
+	recordRoundEvaluation(leapfrog.Result[*ppo.ActorCriticParams]{
 		TeacherReward: 9.5, StudentReward: 11.0, EvalEpisodes: 35,
 		TeacherStd: 3.25, StudentStd: 2.75, MeanDiff: 1.5, DiffStdErr: 0.75,
 	})
@@ -509,7 +523,7 @@ func TestRecordRoundEvaluationPublishesTheStatisticsThePromotionRestsOn(t *testi
 	require.Contains(t, body, "rsi_eval_paired_diff_zscore 2", "1.5 / 0.75")
 
 	// A zero standard error must not produce +Inf/NaN.
-	recordRoundEvaluation(leapfrog.Result[*actorcritic.Params]{MeanDiff: 1, DiffStdErr: 0})
+	recordRoundEvaluation(leapfrog.Result[*ppo.ActorCriticParams]{MeanDiff: 1, DiffStdErr: 0})
 	require.Contains(t, gatherMetrics(t), "rsi_eval_paired_diff_zscore 0")
 }
 

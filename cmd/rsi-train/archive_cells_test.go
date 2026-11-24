@@ -4,7 +4,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,7 +49,7 @@ func TestArchiveCellIDIsStableAndDiscriminatesGatherCompetence(t *testing.T) {
 
 func TestArchiveStudentIfBetterSavesAnEmptyCellUnconditionally(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
 	outcomes := map[string]map[string]int{"goto": {"success": 10}}
 
 	archiveStudentIfBetter(dir, params, outcomes, "mc:test-v1", 5, 10, lineage.PlainCodec)
@@ -63,7 +63,7 @@ func TestArchiveStudentIfBetterSavesAnEmptyCellUnconditionally(t *testing.T) {
 
 func TestArchiveStudentIfBetterOverwritesOnlyWhenStrictlyBetter(t *testing.T) {
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
 	outcomes := map[string]map[string]int{"goto": {"success": 10}}
 	id := archiveCellID(outcomes)
 
@@ -96,7 +96,7 @@ func TestArchiveStudentIfBetterIgnoresNilParams(t *testing.T) {
 	outcomes := map[string]map[string]int{"goto": {"success": 10}}
 
 	assert.NotPanics(t, func() {
-		archiveStudentIfBetter[*actorcritic.Params](dir, nil, outcomes, "mc:test-v1", 5, 10, lineage.PlainCodec)
+		archiveStudentIfBetter[*ppo.ActorCriticParams](dir, nil, outcomes, "mc:test-v1", 5, 10, lineage.PlainCodec)
 	})
 
 	id := archiveCellID(outcomes)

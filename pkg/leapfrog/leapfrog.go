@@ -58,7 +58,7 @@ import (
 // guarantee (nothing stops some future type from satisfying it via a
 // non-pointer value receiver).
 type RecurrentOrNot interface {
-	*actorcritic.Params | *actorcritic.RecurrentParams
+	*ppo.ActorCriticParams | *actorcritic.RecurrentParams
 }
 
 // EpochTrainer is the subset of ppo.Trainer/ppo.RecurrentTrainer's own
@@ -118,12 +118,21 @@ type Seams[P RecurrentOrNot] struct {
 }
 
 // PlainSeams trains and evaluates ordinary, non-recurrent
-// *actorcritic.Params.
-var PlainSeams = Seams[*actorcritic.Params]{
-	Snapshot: func(params *actorcritic.Params) *actorcritic.Params {
-		return params.Snapshot()
+// ppo.ActorCriticParams - the Trainer's own independent policy/value
+// bundle as of cRL-go v0.18.0 (see that type's own doc comment for why
+// it's two disjoint *actorcritic.Params rather than one shared network).
+// ActorCriticParams has no Snapshot of its own - Snapshot below
+// snapshots each branch independently via *actorcritic.Params' own
+// method, mirroring what a single combined Snapshot would have done.
+// NewActor passes only the policy branch through to actorcritic.NewActor
+// - action selection has never needed the value branch, so this is
+// exactly as much information loss as evaluating/archiving ever
+// tolerated before this split existed.
+var PlainSeams = Seams[*ppo.ActorCriticParams]{
+	Snapshot: func(params *ppo.ActorCriticParams) *ppo.ActorCriticParams {
+		return &ppo.ActorCriticParams{Policy: params.Policy.Snapshot(), Value: params.Value.Snapshot()}
 	},
-	NewTrainer: func(settings config.Settings, envs []rl.Environment, studentParams *actorcritic.Params) (EpochTrainer[*actorcritic.Params], error) {
+	NewTrainer: func(settings config.Settings, envs []rl.Environment, studentParams *ppo.ActorCriticParams) (EpochTrainer[*ppo.ActorCriticParams], error) {
 		if len(envs) == 1 {
 			env := envs[0]
 			persistentFactory := func(*rand.Rand) (rl.Environment, error) { return env, nil }
@@ -131,8 +140,8 @@ var PlainSeams = Seams[*actorcritic.Params]{
 		}
 		return ppo.NewWithPersistentEnvPool(settings, envs, studentParams)
 	},
-	NewActor: func(params *actorcritic.Params) (DecisionActor, error) {
-		return actorcritic.NewActor(params)
+	NewActor: func(params *ppo.ActorCriticParams) (DecisionActor, error) {
+		return actorcritic.NewActor(params.Policy)
 	},
 }
 

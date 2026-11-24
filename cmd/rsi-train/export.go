@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
 
@@ -29,9 +31,9 @@ type checkpointExporter struct {
 	exportONNX bool
 
 	mu                        sync.Mutex
-	teacherParams             *actorcritic.Params
+	teacherParams             *ppo.ActorCriticParams
 	teacherRec                lineage.Record
-	studentParams             *actorcritic.Params
+	studentParams             *ppo.ActorCriticParams
 	studentEnvID              string
 	studentMetadata           checkpoint.Metadata
 	studentParentGen          int
@@ -49,7 +51,7 @@ func newCheckpointExporter(dir string, exportONNX bool) *checkpointExporter {
 
 // setTeacher records the generation currently being trained against -
 // called once after loadOrInitTeacher and again whenever a round is won.
-func (e *checkpointExporter) setTeacher(params *actorcritic.Params, rec lineage.Record) {
+func (e *checkpointExporter) setTeacher(params *ppo.ActorCriticParams, rec lineage.Record) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.teacherParams, e.teacherRec = params, rec
@@ -59,7 +61,7 @@ func (e *checkpointExporter) setTeacher(params *actorcritic.Params, rec lineage.
 // called from OnEpoch every epoch, so an export mid-round reflects
 // whatever training has produced so far, not just the last checkpoint
 // interval.
-func (e *checkpointExporter) setStudent(params *actorcritic.Params, environmentID string, metadata checkpoint.Metadata, parentGeneration int) {
+func (e *checkpointExporter) setStudent(params *ppo.ActorCriticParams, environmentID string, metadata checkpoint.Metadata, parentGeneration int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.studentParams, e.studentEnvID, e.studentMetadata, e.studentParentGen = params, environmentID, metadata, parentGeneration
@@ -136,12 +138,22 @@ func (e *checkpointExporter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		path := filepath.Join(manualDir, fmt.Sprintf("student-%s.json", time.Now().UTC().Format("20060102T150405.000Z")))
-		if err := saveParamsAtomically(path, studentParams, studentEnvID, studentMetadata); err != nil {
+		// Two sibling files, not one - see saveInterimCheckpoint's own
+		// doc comment for why ActorCriticParams needs that as of cRL-go
+		// v0.18.0.
+		policyPath := strings.TrimSuffix(path, ".json") + ".policy.json"
+		valuePath := strings.TrimSuffix(path, ".json") + ".value.json"
+		if err := saveParamsAtomically(policyPath, studentParams.Policy, studentEnvID, studentMetadata); err != nil {
 			result.Error = fmt.Sprintf("saving student snapshot (parent generation %d): %v", studentParentGen, err)
 			respondJSON(w, http.StatusInternalServerError, result)
 			return
 		}
-		result.Student = path
+		if err := saveParamsAtomically(valuePath, studentParams.Value, studentEnvID, studentMetadata); err != nil {
+			result.Error = fmt.Sprintf("saving student snapshot (parent generation %d): %v", studentParentGen, err)
+			respondJSON(w, http.StatusInternalServerError, result)
+			return
+		}
+		result.Student = policyPath
 	}
 	if recurrentStudentParams != nil {
 		manualDir := filepath.Join(e.dir, "manual")

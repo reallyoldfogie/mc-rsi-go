@@ -494,7 +494,7 @@ func run(args []string) error {
 	}
 	exporter.setTeacher(teacherParams, rec)
 	log.Printf("starting from generation %d (provenance=%s)", rec.Generation, rec.Provenance)
-	startHealth := nethealth.Measure(teacherParams)
+	startHealth := nethealth.Measure(teacherParams.Policy)
 	recordNetworkHealth(startHealth)
 	log.Printf("policy network health: %s active, logit std %.3f", nethealth.FormatLayerActive(startHealth.LayerActive), startHealth.LogitStd)
 	if startHealth.Dead() {
@@ -552,7 +552,7 @@ func run(args []string) error {
 	var latestOptimizerState *actorcritic.AdamState
 
 	interimDir := filepath.Join(f.checkpointDir, "interim")
-	cfg := leapfrog.Config[*actorcritic.Params]{
+	cfg := leapfrog.Config[*ppo.ActorCriticParams]{
 		Trainer:              trainerSettings,
 		EpochsPerGeneration:  f.epochsPerGeneration,
 		EvalEpisodes:         f.evalEpisodes,
@@ -566,7 +566,7 @@ func run(args []string) error {
 			log.Printf("  resuming optimizer state: %v; continuing with a fresh optimizer (resumed weights are unaffected)", err)
 		},
 		OnBeforeEvaluation: markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected))),
-		OnEpoch: func(stats ppo.EpochStats, params *actorcritic.Params) {
+		OnEpoch: func(stats ppo.EpochStats, params *ppo.ActorCriticParams) {
 			madeEpochProgress = true
 			// Snapshot, not the live pointer: params keeps mutating in
 			// place as training continues past this epoch (see
@@ -574,7 +574,7 @@ func run(args []string) error {
 			// latestParams is what a shutdown's final save writes out -
 			// without this it could silently save further, uncheckpointed
 			// training beyond what progress/the optimizer state agree on.
-			latestParams = params.Snapshot()
+			latestParams = &ppo.ActorCriticParams{Policy: params.Policy.Snapshot(), Value: params.Value.Snapshot()}
 			exporter.setStudent(params, environmentID, progress, rec.Generation)
 			progress.Epoch = stats.Epoch
 			progress.TotalUpdates += stats.UpdateCount
@@ -583,7 +583,7 @@ func run(args []string) error {
 			}
 			metricBestReturnAllTime.Set(float64(progress.BestReturn))
 			log.Printf("  epoch %d: average return %.3f, samples %d", stats.Epoch, stats.AverageReturn, stats.SampleCount)
-			health := nethealth.Measure(params)
+			health := nethealth.Measure(params.Policy)
 			recordNetworkHealth(health)
 			if health.Dead() {
 				deadEpochs++
@@ -646,7 +646,7 @@ func run(args []string) error {
 			}
 		},
 	}
-	cfg.OnOptimizerState = func(stats ppo.EpochStats, params *actorcritic.Params, optimizer actorcritic.AdamState) {
+	cfg.OnOptimizerState = func(stats ppo.EpochStats, params *ppo.ActorCriticParams, optimizer actorcritic.AdamState) {
 		optimizerCopy := optimizer
 		latestOptimizerState = &optimizerCopy
 		if f.checkpointInterval <= 0 || (stats.Epoch+1)%f.checkpointInterval != 0 || rngSource == nil {
@@ -691,7 +691,7 @@ func run(args []string) error {
 	// resumes mid-round rather than restarting it. See roundeval.go's own
 	// doc comment.
 	if state, ok := loadRoundEvalState(interimDir); ok {
-		recordRoundEvaluation(leapfrog.Result[*actorcritic.Params]{
+		recordRoundEvaluation(leapfrog.Result[*ppo.ActorCriticParams]{
 			TeacherReward: state.TeacherReward,
 			StudentReward: state.StudentReward,
 			EvalEpisodes:  state.EvalEpisodes,
@@ -1433,7 +1433,7 @@ func pairedEvalTaskReseeder(reseeds []func(seed1, seed2 uint64)) func(leapfrog.E
 // keeps it testable without a live bot session. numHiddenLayers (see
 // -hidden-layers) likewise only applies when initializing fresh: an
 // existing checkpoint's own depth always wins, whatever this says.
-func loadOrInitTeacher(checkpointDir, environmentID string, observationSize, hiddenSize, actionSpace, numHiddenLayers int) (*actorcritic.Params, lineage.Record, error) {
+func loadOrInitTeacher(checkpointDir, environmentID string, observationSize, hiddenSize, actionSpace, numHiddenLayers int) (*ppo.ActorCriticParams, lineage.Record, error) {
 	if latest, err := lineage.Latest(checkpointDir); err == nil {
 		params, rec, err := lineage.Load(checkpointDir, latest.Generation, environmentID, lineage.PlainCodec)
 		if err != nil {
@@ -1442,8 +1442,15 @@ func loadOrInitTeacher(checkpointDir, environmentID string, observationSize, hid
 		return params, rec, nil
 	}
 
+	// Two independent NewParams draws off the same continuing rng,
+	// mirroring cRL-go's own newTrainer fresh-init branch exactly (see
+	// its own doc comment) - Policy and Value are disjoint networks as
+	// of cRL-go v0.18.0 (see ppo.ActorCriticParams), not a shared trunk.
 	rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
-	params := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	params := &ppo.ActorCriticParams{
+		Policy: actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers),
+		Value:  actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers),
+	}
 	rec := lineage.Record{
 		Generation:           0,
 		ParentGeneration:     -1,
@@ -1492,7 +1499,12 @@ func loadOrInitTeacherRecurrent(checkpointDir, environmentID string, observation
 			return nil, lineage.Record{}, fmt.Errorf("loading latest (non-recurrent) generation %d to warm-start: %w", latest.Generation, err)
 		}
 		rng := rand.New(rand.NewPCG(uint64(time.Now().UnixNano()), 1))
-		warmStarted := actorcritic.WarmStartRecurrentParams(plain, rng)
+		// plain.Policy only: the recurrent network's own policy branch is
+		// what needs warm-starting to keep producing similar actions: its
+		// value branch is a separate network either way (recurrent or
+		// not), so it starts fresh here exactly as it would for any other
+		// freshly-initialized recurrent generation.
+		warmStarted := actorcritic.WarmStartRecurrentParams(plain.Policy, rng)
 		rec := lineage.Record{
 			Generation:           plainRec.Generation + 1,
 			ParentGeneration:     plainRec.Generation,
@@ -2039,12 +2051,22 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 // saved *generation* (loadOrInitTeacher), not from this interim epoch —
 // see docs/plans/04's own note that a full mid-round resume capability is
 // a further refinement, not required here.
-func saveInterimCheckpoint(dir string, params *actorcritic.Params, environmentID string, epoch int, metadata checkpoint.Metadata, parentGeneration int) error {
+// saveInterimCheckpoint saves params' Policy and Value branches as two
+// sibling files (interim-policy-epoch-<N>.json / interim-value-epoch-
+// <N>.json) - see lineage.PlainCodec's own doc comment for why
+// ActorCriticParams needs two files where a single combined
+// *actorcritic.Params needed one, as of cRL-go v0.18.0.
+func saveInterimCheckpoint(dir string, params *ppo.ActorCriticParams, environmentID string, epoch int, metadata checkpoint.Metadata, parentGeneration int) error {
 	if err := saveResumeState(dir, parentGeneration); err != nil {
 		return fmt.Errorf("saving resume state: %w", err)
 	}
-	return checkpoint.Save(dir, "interim", epoch, func(path string) error {
-		return saveParamsAtomically(path, params, environmentID, metadata)
+	if err := checkpoint.Save(dir, "interim-policy", epoch, func(path string) error {
+		return saveParamsAtomically(path, params.Policy, environmentID, metadata)
+	}); err != nil {
+		return err
+	}
+	return checkpoint.Save(dir, "interim-value", epoch, func(path string) error {
+		return saveParamsAtomically(path, params.Value, environmentID, metadata)
 	})
 }
 
@@ -2087,7 +2109,10 @@ func saveParamsAtomicallyRecurrent(path string, params *actorcritic.RecurrentPar
 	return os.Rename(tmpPath, path)
 }
 
-func saveFinalCheckpoint(dir string, params *actorcritic.Params, environmentID string, metadata checkpoint.Metadata, parentGeneration int) error {
+// saveFinalCheckpoint saves params' Policy and Value branches as two
+// sibling files (final.policy.json / final.value.json) - see
+// saveInterimCheckpoint's own doc comment for why.
+func saveFinalCheckpoint(dir string, params *ppo.ActorCriticParams, environmentID string, metadata checkpoint.Metadata, parentGeneration int) error {
 	if params == nil {
 		return fmt.Errorf("params are nil")
 	}
@@ -2097,7 +2122,10 @@ func saveFinalCheckpoint(dir string, params *actorcritic.Params, environmentID s
 	if err := saveResumeState(dir, parentGeneration); err != nil {
 		return fmt.Errorf("saving resume state: %w", err)
 	}
-	return saveParamsAtomically(filepath.Join(dir, "final.json"), params, environmentID, metadata)
+	if err := saveParamsAtomically(filepath.Join(dir, "final.policy.json"), params.Policy, environmentID, metadata); err != nil {
+		return err
+	}
+	return saveParamsAtomically(filepath.Join(dir, "final.value.json"), params.Value, environmentID, metadata)
 }
 
 // clearInterimCheckpoints removes a finished round's recovery files
@@ -2106,13 +2134,12 @@ func saveFinalCheckpoint(dir string, params *actorcritic.Params, environmentID s
 // caller logs but can't do more about.
 func clearInterimCheckpoints(dir string) {
 	var paths []string
-	if matches, err := filepath.Glob(filepath.Join(dir, "interim-epoch-*.json")); err == nil {
-		paths = append(paths, matches...)
+	for _, pattern := range []string{"interim-policy-epoch-*.json", "interim-value-epoch-*.json", "interim-recurrent-epoch-*.json"} {
+		if matches, err := filepath.Glob(filepath.Join(dir, pattern)); err == nil {
+			paths = append(paths, matches...)
+		}
 	}
-	if recurrentMatches, err := filepath.Glob(filepath.Join(dir, "interim-recurrent-epoch-*.json")); err == nil {
-		paths = append(paths, recurrentMatches...)
-	}
-	paths = append(paths, filepath.Join(dir, "final.json"), filepath.Join(dir, "final-recurrent.json"), filepath.Join(dir, resumeStateFileName), filepath.Join(dir, "training-state.json"))
+	paths = append(paths, filepath.Join(dir, "final.policy.json"), filepath.Join(dir, "final.value.json"), filepath.Join(dir, "final-recurrent.json"), filepath.Join(dir, resumeStateFileName), filepath.Join(dir, "training-state.json"))
 	for _, path := range paths {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			log.Printf("clearing finished round's recovery checkpoint %s: %v", path, err)
@@ -2209,7 +2236,16 @@ func loadResumeState(dir string) (resumeState, error) {
 // ambiguity - it's always "when was this actually written," regardless
 // of what epoch number happens to be embedded in the filename or
 // Metadata.
-func loadResumableStudent(interimDir, environmentID string, parentGeneration int) (*actorcritic.Params, int, checkpoint.Metadata) {
+// loadResumableStudent's on-disk format matches saveInterimCheckpoint/
+// saveFinalCheckpoint: policy and value are two sibling files, scanned
+// for by the policy file's name (final.policy.json or
+// interim-policy-epoch-*.json) - the value sibling's name is derived
+// from whichever policy name wins via strings.Replace("policy",
+// "value", 1), which is exact and unambiguous for both: the substring
+// "policy" appears exactly once in either name, at the same place
+// "value" appears in its own sibling (see saveInterimCheckpoint/
+// saveFinalCheckpoint's own naming).
+func loadResumableStudent(interimDir, environmentID string, parentGeneration int) (*ppo.ActorCriticParams, int, checkpoint.Metadata) {
 	state, err := loadResumeState(interimDir)
 	if err != nil || state.ParentGeneration != parentGeneration {
 		return nil, -1, checkpoint.Metadata{}
@@ -2224,7 +2260,7 @@ func loadResumableStudent(interimDir, environmentID string, parentGeneration int
 	var newestModTime time.Time
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || (name != "final.json" && !strings.HasPrefix(name, "interim-epoch-")) {
+		if entry.IsDir() || (name != "final.policy.json" && !strings.HasPrefix(name, "interim-policy-epoch-")) {
 			continue
 		}
 		info, err := entry.Info()
@@ -2245,10 +2281,15 @@ func loadResumableStudent(interimDir, environmentID string, parentGeneration int
 	// lineage.PlainCodec's own doc comment on the same choice for
 	// generation checkpoints - this path is the interim-checkpoint
 	// sibling of that one, not covered by pkg/lineage at all).
-	params, metadata, err := actorcritic.LoadFileExpanding(filepath.Join(interimDir, newestName), environmentID)
+	policy, metadata, err := actorcritic.LoadFileExpanding(filepath.Join(interimDir, newestName), environmentID)
 	if err != nil {
 		return nil, -1, checkpoint.Metadata{}
 	}
+	value, _, err := actorcritic.LoadFileExpanding(filepath.Join(interimDir, strings.Replace(newestName, "policy", "value", 1)), environmentID)
+	if err != nil {
+		return nil, -1, checkpoint.Metadata{}
+	}
+	params := &ppo.ActorCriticParams{Policy: policy, Value: value}
 	return params, metadata.Epoch, metadata
 }
 

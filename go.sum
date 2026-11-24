@@ -86,6 +86,8 @@ github.com/reallyoldfogie/cRL-go v0.17.3 h1:zdZwpDryHEjWnbBTkhiEW0mXILl/pOoHsRGB
 github.com/reallyoldfogie/cRL-go v0.17.3/go.mod h1:MaE+yhsmb2wiiPmIagUvoHqgInN+JHtU5ZeE5+YKzxI=
 github.com/reallyoldfogie/cRL-go v0.17.4 h1:V8nIrvGMPLuSwjMj/kIP5ChRiaWkun3LUhXYEOlC6fM=
 github.com/reallyoldfogie/cRL-go v0.17.4/go.mod h1:MaE+yhsmb2wiiPmIagUvoHqgInN+JHtU5ZeE5+YKzxI=
+github.com/reallyoldfogie/cRL-go v0.18.0 h1:F5Z8VICY5RupAUmyFJHyhL3rJNI+oPodlf/Ef1pVJsA=
+github.com/reallyoldfogie/cRL-go v0.18.0/go.mod h1:c6lzmi43NkPlydZ68j6bjKQQdxG3b6GLTVM4HCbt/Dg=
 github.com/reallyoldfogie/mc-agent v0.0.89 h1:swWqfuSz7cnsItHMDV/koCRearx0scfuteS/Vm/zm+E=
 github.com/reallyoldfogie/mc-agent v0.0.89/go.mod h1:566rnB7Pmpc5/pS0rAVPHsBlVH5L2o9pegWFOyqNyhc=
 github.com/reallyoldfogie/mc-agent v0.0.90 h1:USn5rG9/yhR3u/xemYuj/VWfoSgM0pH/xyBhc1xQZhk=

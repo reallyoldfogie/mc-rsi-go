@@ -42,7 +42,7 @@ type liveCompetitionSession struct {
 	mu             sync.Mutex
 	reconnectMu    sync.Mutex
 	instrumented   *instrumentedEnvironment
-	plainFinal     *actorcritic.Params
+	plainFinal     *ppo.ActorCriticParams
 	recurrentFinal *actorcritic.RecurrentParams
 	closed         bool
 	closeOnce      sync.Once
@@ -175,12 +175,12 @@ func (s *liveCompetitionSession) trainPlain(ctx context.Context) (competitioncfg
 	}
 	latest := teacher
 	var summary competitioncfg.TrainingSummary
-	cfg := leapfrog.Config[*actorcritic.Params]{
+	cfg := leapfrog.Config[*ppo.ActorCriticParams]{
 		Trainer:             s.settings,
 		EpochsPerGeneration: s.epochsPerGeneration,
 		EvalEpisodes:        1,
 		EvalEpisodeLen:      s.evalEpisodeLen,
-		OnEpoch: func(stats ppo.EpochStats, params *actorcritic.Params) {
+		OnEpoch: func(stats ppo.EpochStats, params *ppo.ActorCriticParams) {
 			if s.metrics != nil {
 				s.metrics.EpochCompleted(stats.SampleCount, stats.UpdateCount)
 			}

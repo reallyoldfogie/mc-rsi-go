@@ -7,6 +7,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/config"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func (trainStudentTestEnv) ObservationSize() int { return 1 }
 func (trainStudentTestEnv) ActionSpace() int     { return 1 }
 
 func TestTrainStudentExposesTrainingWithoutEvaluation(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
 	settings := config.Default()
 	settings.HiddenSize = 4
 	settings.RolloutSize = 1
@@ -33,11 +34,11 @@ func TestTrainStudentExposesTrainingWithoutEvaluation(t *testing.T) {
 	settings.MinibatchSize = 1
 	settings.PPOEpochs = 1
 	settings.Workers = 1
-	cfg := Config[*actorcritic.Params]{Trainer: settings, EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
+	cfg := Config[*ppo.ActorCriticParams]{Trainer: settings, EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1}
 	student, err := TrainStudent(context.Background(), []rl.Environment{trainStudentTestEnv{}}, params, cfg, PlainSeams)
 	require.NoError(t, err)
 	require.NotNil(t, student)
-	require.Equal(t, params.InputSize(), student.InputSize())
+	require.Equal(t, params.Policy.InputSize(), student.Policy.InputSize())
 }
 
 // TestTrainStudentSurvivesAnIncompatibleResumeOptimizerState guards against
@@ -50,7 +51,7 @@ func TestTrainStudentExposesTrainingWithoutEvaluation(t *testing.T) {
 // resumed weights (ResumeStudent, not exercised directly by this test but
 // by the same fallback path) are never affected by this failure.
 func TestTrainStudentSurvivesAnIncompatibleResumeOptimizerState(t *testing.T) {
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 1, 4, 1, 2)
 	settings := config.Default()
 	settings.HiddenSize = 4
 	settings.RolloutSize = 1
@@ -64,7 +65,7 @@ func TestTrainStudentSurvivesAnIncompatibleResumeOptimizerState(t *testing.T) {
 		Moment2:   [][]float32{{1, 2, 3}},
 	}
 	var gotErr error
-	cfg := Config[*actorcritic.Params]{
+	cfg := Config[*ppo.ActorCriticParams]{
 		Trainer: settings, EpochsPerGeneration: 1, EvalEpisodes: 1, EvalEpisodeLen: 1,
 		ResumeOptimizerState:     badState,
 		OnOptimizerRestoreFailed: func(err error) { gotErr = err },

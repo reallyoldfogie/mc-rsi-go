@@ -7,11 +7,21 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
+
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// the plain (non-recurrent) archive path - Policy and Value share the
+// same underlying *actorcritic.Params here, which is fine since these
+// tests only exercise Save/Load/List's own mechanics.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
 
 func TestDescriptorIsStableRegardlessOfMapIterationOrder(t *testing.T) {
 	a := Descriptor(map[string]float64{"gather": 0.9, "other": 0.1}, 2)
@@ -40,7 +50,7 @@ func TestDescriptorNeverPutsTheTopValueInAnOutOfRangeBucket(t *testing.T) {
 func TestArchiveSaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	params := plainTestParams(rng, 4, 8, 3, 2)
 	cell := Cell{
 		ID:            "gather=1,other=0",
 		Generation:    5,
@@ -54,8 +64,8 @@ func TestArchiveSaveLoadRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, cell.Metadata, loadedCell.Metadata)
-	assert.Equal(t, params.InputSize(), loaded.InputSize())
-	assert.Equal(t, params.OutputSize(), loaded.OutputSize())
+	assert.Equal(t, params.Policy.InputSize(), loaded.Policy.InputSize())
+	assert.Equal(t, params.Policy.OutputSize(), loaded.Policy.OutputSize())
 }
 
 func TestArchiveLoadReportsNotOkForAMissingCell(t *testing.T) {
@@ -75,7 +85,7 @@ func TestArchiveLoadRecordAlsoReportsNotOkForAMissingCell(t *testing.T) {
 func TestArchiveSaveOverwritesAnExistingCell(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	params := plainTestParams(rng, 4, 8, 3, 2)
 	cell := Cell{ID: "gather=1", EnvironmentID: "mc:test-v1", Metadata: checkpoint.Metadata{BestReturn: 1}}
 	require.NoError(t, Save(dir, params, cell, lineage.PlainCodec))
 
@@ -97,7 +107,7 @@ func TestListReturnsNilForAnArchiveThatHasNeverBeenWrittenTo(t *testing.T) {
 func TestListReturnsEveryCellAndOnlyCells(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	params := plainTestParams(rng, 4, 8, 3, 2)
 	require.NoError(t, Save(dir, params, Cell{ID: "gather=0,other=0", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
 	require.NoError(t, Save(dir, params, Cell{ID: "gather=1,other=0", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
 
@@ -113,7 +123,7 @@ func TestListReturnsEveryCellAndOnlyCells(t *testing.T) {
 func TestArchiveSaveRejectsAnEmptyCellID(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	params := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	params := plainTestParams(rng, 4, 8, 3, 2)
 	err := Save(dir, params, Cell{EnvironmentID: "mc:test-v1"}, lineage.PlainCodec)
 	assert.Error(t, err)
 }

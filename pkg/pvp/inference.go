@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/reallyoldfogie/cRL-go/pkg/rl"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 )
@@ -26,7 +27,7 @@ type InferenceSession struct {
 
 	env             *MatchEnvironment
 	recurrent       bool
-	plainParams     *actorcritic.Params
+	plainParams     *ppo.ActorCriticParams
 	recurrentParams *actorcritic.RecurrentParams
 	rng             *rand.Rand
 }
@@ -56,11 +57,15 @@ func NewInferenceSession(participantID string, p Participant, checkpointPath str
 		s.recurrentParams = params
 		return s, nil
 	}
-	params, _, err := actorcritic.LoadFile(checkpointPath, environmentID)
+	policy, _, err := actorcritic.LoadFile(policyParamsPath(checkpointPath), environmentID)
 	if err != nil {
 		return nil, fmt.Errorf("pvp: loading checkpoint for %s: %w", participantID, err)
 	}
-	s.plainParams = params
+	value, _, err := actorcritic.LoadFile(valueParamsPath(checkpointPath), environmentID)
+	if err != nil {
+		return nil, fmt.Errorf("pvp: loading checkpoint for %s (value branch): %w", participantID, err)
+	}
+	s.plainParams = &ppo.ActorCriticParams{Policy: policy, Value: value}
 	return s, nil
 }
 

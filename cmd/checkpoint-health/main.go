@@ -101,7 +101,7 @@ func run(args []string) error {
 		if err != nil {
 			return fmt.Errorf("loading generation %d: %w", generation, err)
 		}
-		health = nethealth.Measure(params)
+		health = nethealth.Measure(params.Policy)
 	}
 
 	r := result{

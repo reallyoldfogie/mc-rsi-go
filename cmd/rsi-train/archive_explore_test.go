@@ -19,8 +19,8 @@ import (
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 )
 
-func archiveExploreTestConfig(hooksFired *int) leapfrog.Config[*actorcritic.Params] {
-	return leapfrog.Config[*actorcritic.Params]{
+func archiveExploreTestConfig(hooksFired *int) leapfrog.Config[*ppo.ActorCriticParams] {
+	return leapfrog.Config[*ppo.ActorCriticParams]{
 		Trainer: config.Settings{
 			RolloutSize:   2,
 			EpisodeLen:    10,
@@ -46,10 +46,10 @@ func archiveExploreTestConfig(hooksFired *int) leapfrog.Config[*actorcritic.Para
 		// than reusing mainCfg wholesale. (OnRolloutCollected is omitted
 		// here - it only ever fires for the recurrent trainer regardless
 		// of this Config, so it would prove nothing against PlainSeams.)
-		OnEpoch: func(ppo.EpochStats, *actorcritic.Params) {
+		OnEpoch: func(ppo.EpochStats, *ppo.ActorCriticParams) {
 			*hooksFired++
 		},
-		OnOptimizerState: func(ppo.EpochStats, *actorcritic.Params, actorcritic.AdamState) {
+		OnOptimizerState: func(ppo.EpochStats, *ppo.ActorCriticParams, actorcritic.AdamState) {
 			*hooksFired++
 		},
 	}
@@ -63,7 +63,7 @@ func TestExploreArchiveIsANoOpWithAnEmptyArchive(t *testing.T) {
 	// No envs, no mainTeacherParams needed - an empty archive must
 	// return before ever touching either.
 	assert.NotPanics(t, func() {
-		promoted, _, _, _ := exploreArchive[*actorcritic.Params](context.Background(), nil, cfg, leapfrog.PlainSeams, rand.New(rand.NewPCG(1, 2)), dir, "mc:test-v1", lineage.PlainCodec, 7, nil)
+		promoted, _, _, _ := exploreArchive[*ppo.ActorCriticParams](context.Background(), nil, cfg, leapfrog.PlainSeams, rand.New(rand.NewPCG(1, 2)), dir, "mc:test-v1", lineage.PlainCodec, 7, nil)
 		assert.False(t, promoted)
 	})
 	assert.Equal(t, 0, hooksFired)
@@ -86,7 +86,7 @@ func TestExploreArchiveNeverTriggersMainLineageHooks(t *testing.T) {
 	envs := []rl.Environment{env}
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	teacherParams := actorcritic.NewParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
+	teacherParams := plainTestParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
 	require.NoError(t, archive.Save(dir, teacherParams, archive.Cell{
 		ID:            "gather=0,other=0",
 		EnvironmentID: "mc:test-v1",
@@ -96,7 +96,7 @@ func TestExploreArchiveNeverTriggersMainLineageHooks(t *testing.T) {
 	hooksFired := 0
 	cfg := archiveExploreTestConfig(&hooksFired)
 
-	exploreArchive[*actorcritic.Params](context.Background(), envs, cfg, leapfrog.PlainSeams, rand.New(rand.NewPCG(7, 11)), dir, "mc:test-v1", lineage.PlainCodec, 3, teacherParams)
+	exploreArchive[*ppo.ActorCriticParams](context.Background(), envs, cfg, leapfrog.PlainSeams, rand.New(rand.NewPCG(7, 11)), dir, "mc:test-v1", lineage.PlainCodec, 3, teacherParams)
 
 	assert.Equal(t, 0, hooksFired, "exploreArchive must build its own Config, not reuse mainCfg's hooks")
 }
@@ -115,7 +115,7 @@ func TestExploreArchiveCrossCheckPromotesOnlyWhenTheArchivedWinnerAlsoBeatsTheMa
 	envs := []rl.Environment{env}
 
 	rng := rand.New(rand.NewPCG(1, 2))
-	archivedChampion := actorcritic.NewParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
+	archivedChampion := plainTestParams(rng, env.ObservationSize(), 8, env.ActionSpace(), 2)
 	require.NoError(t, archive.Save(dir, archivedChampion, archive.Cell{
 		ID: "gather=1,other=1", EnvironmentID: "mc:test-v1", Metadata: checkpoint.Metadata{BestReturn: 0},
 	}, lineage.PlainCodec))
@@ -125,9 +125,9 @@ func TestExploreArchiveCrossCheckPromotesOnlyWhenTheArchivedWinnerAlsoBeatsTheMa
 	// A fresh, independently-seeded main teacher - not asserting a
 	// specific winner (training is stochastic), just that the returned
 	// shape is internally consistent whichever way it goes.
-	mainTeacher := actorcritic.NewParams(rand.New(rand.NewPCG(50, 60)), env.ObservationSize(), 8, env.ActionSpace(), 2)
+	mainTeacher := plainTestParams(rand.New(rand.NewPCG(50, 60)), env.ObservationSize(), 8, env.ActionSpace(), 2)
 
-	promoted, newTeacher, promotedReward, displacedReward := exploreArchive[*actorcritic.Params](
+	promoted, newTeacher, promotedReward, displacedReward := exploreArchive[*ppo.ActorCriticParams](
 		context.Background(), envs, cfg, leapfrog.PlainSeams, rand.New(rand.NewPCG(7, 11)), dir, "mc:test-v1", lineage.PlainCodec, 3, mainTeacher)
 
 	assert.Equal(t, 0, hooksFired)
@@ -146,8 +146,8 @@ func isNaN32(v float32) bool { return v != v }
 func TestBuildCandidateSeedsAlwaysPutsTheMainTeacherFirst(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	teacherParams := actorcritic.NewParams(rng, 4, 8, 3, 2)
-	cell := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	teacherParams := plainTestParams(rng, 4, 8, 3, 2)
+	cell := plainTestParams(rng, 4, 8, 3, 2)
 	require.NoError(t, archive.Save(dir, cell, archive.Cell{ID: "gather=1,other=1", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
 
 	seeds := buildCandidateSeeds(dir, "mc:test-v1", teacherParams, 3, lineage.PlainCodec, rand.New(rand.NewPCG(3, 4)))
@@ -157,7 +157,7 @@ func TestBuildCandidateSeedsAlwaysPutsTheMainTeacherFirst(t *testing.T) {
 
 func TestBuildCandidateSeedsReturnsNilForAnEmptyArchive(t *testing.T) {
 	dir := t.TempDir()
-	teacherParams := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
+	teacherParams := plainTestParams(rand.New(rand.NewPCG(1, 2)), 4, 8, 3, 2)
 	seeds := buildCandidateSeeds(dir, "mc:test-v1", teacherParams, 3, lineage.PlainCodec, rand.New(rand.NewPCG(3, 4)))
 	assert.Nil(t, seeds)
 }
@@ -165,7 +165,7 @@ func TestBuildCandidateSeedsReturnsNilForAnEmptyArchive(t *testing.T) {
 func TestBuildCandidateSeedsReturnsNilForOneOrFewerCandidates(t *testing.T) {
 	dir := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
-	teacherParams := actorcritic.NewParams(rng, 4, 8, 3, 2)
+	teacherParams := plainTestParams(rng, 4, 8, 3, 2)
 	require.NoError(t, archive.Save(dir, teacherParams, archive.Cell{ID: "gather=1,other=1", EnvironmentID: "mc:test-v1"}, lineage.PlainCodec))
 
 	assert.Nil(t, buildCandidateSeeds(dir, "mc:test-v1", teacherParams, 1, lineage.PlainCodec, rng))

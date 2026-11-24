@@ -8,6 +8,7 @@ import (
 
 	"github.com/reallyoldfogie/cRL-go/pkg/actorcritic"
 	"github.com/reallyoldfogie/cRL-go/pkg/checkpoint"
+	"github.com/reallyoldfogie/cRL-go/pkg/ppo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,10 +17,19 @@ import (
 
 const testEnvironmentID = "mc-agent-rlenv:actions=4:obs=17"
 
+// plainTestParams builds a ppo.ActorCriticParams for tests exercising
+// the plain (non-recurrent) checkpoint path - Policy and Value share
+// the same underlying *actorcritic.Params here, which is fine for
+// these CLI-wiring tests.
+func plainTestParams(rng *rand.Rand, observationSize, hiddenSize, actionSpace, numHiddenLayers int) *ppo.ActorCriticParams {
+	p := actorcritic.NewParams(rng, observationSize, hiddenSize, actionSpace, numHiddenLayers)
+	return &ppo.ActorCriticParams{Policy: p, Value: p}
+}
+
 func seedCheckpointDir(t *testing.T, generation int, hiddenSize int) string {
 	t.Helper()
 	dir := t.TempDir()
-	params := actorcritic.NewParams(rand.New(rand.NewPCG(1, 2)), 17, hiddenSize, 4, 2)
+	params := plainTestParams(rand.New(rand.NewPCG(1, 2)), 17, hiddenSize, 4, 2)
 	require.NoError(t, lineage.Save(dir, params, lineage.Record{
 		Generation:           generation,
 		ParentGeneration:     generation - 1,
@@ -45,9 +55,9 @@ func TestRunWidensTheLatestGenerationIntoAFreshOutDir(t *testing.T) {
 
 	wide, rec, err := lineage.Load(outDir, 0, testEnvironmentID, lineage.PlainCodec)
 	require.NoError(t, err)
-	assert.Equal(t, 10, wide.HiddenSize())
-	assert.Equal(t, 17, wide.InputSize())
-	assert.Equal(t, 4, wide.OutputSize())
+	assert.Equal(t, 10, wide.Policy.HiddenSize())
+	assert.Equal(t, 17, wide.Policy.InputSize())
+	assert.Equal(t, 4, wide.Policy.OutputSize())
 	assert.Equal(t, lineage.ProvenanceWidened, rec.Provenance)
 	assert.Equal(t, -1, rec.ParentGeneration)
 	assert.Equal(t, checkpoint.Metadata{}, rec.Metadata, "a widened generation starts with fresh progress counters, not the source's")
@@ -59,7 +69,7 @@ func TestRunWidensTheLatestGenerationIntoAFreshOutDir(t *testing.T) {
 func TestRunRejectsAnOutDirThatAlreadyHasAGeneration(t *testing.T) {
 	dir := seedCheckpointDir(t, 3, 6)
 	outDir := t.TempDir()
-	outParams := actorcritic.NewParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
+	outParams := plainTestParams(rand.New(rand.NewPCG(9, 9)), 17, 6, 4, 2)
 	require.NoError(t, lineage.Save(outDir, outParams, lineage.Record{
 		Generation: 0, ParentGeneration: -1, Provenance: lineage.ProvenanceLeapfrog,
 		SeededFromGeneration: -1, EnvironmentID: testEnvironmentID,
@@ -110,6 +120,6 @@ func TestSameSeedReproducesTheSameWidenedNetwork(t *testing.T) {
 	require.NoError(t, err)
 	w2, _, err := lineage.Load(out2, 0, testEnvironmentID, lineage.PlainCodec)
 	require.NoError(t, err)
-	assert.Equal(t, w1.Hidden[0].W.Data, w2.Hidden[0].W.Data)
-	assert.Equal(t, w1.Hidden[1].W.Data, w2.Hidden[1].W.Data)
+	assert.Equal(t, w1.Policy.Hidden[0].W.Data, w2.Policy.Hidden[0].W.Data)
+	assert.Equal(t, w1.Policy.Hidden[1].W.Data, w2.Policy.Hidden[1].W.Data)
 }
