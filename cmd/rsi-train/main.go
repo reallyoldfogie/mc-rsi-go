@@ -597,7 +597,6 @@ func run(args []string) error {
 				deadEpochs = 0
 			}
 			metricCurrentEpoch.Set(float64(stats.Epoch))
-			resetEpochTiming()
 			metricEpochAvgReturn.Set(float64(stats.AverageReturn))
 			recordEpochDiagnostics(stats)
 			metricEpochsTotal.Inc()
@@ -605,7 +604,15 @@ func run(args []string) error {
 			metricGradientUpdatesTotal.Add(float64(stats.UpdateCount))
 			thisEpochDuration := time.Since(lastEpochEnd).Seconds()
 			metricEpochDurationSeconds.Observe(thisEpochDuration)
+			// recordEpochTimingSplit must read epochCollectionDoneAt (this
+			// just-finished epoch's own value) before resetEpochTiming
+			// zeroes it for the next epoch - found live 2026-11-24
+			// chasing why rsi_epoch_update_duration_seconds only ever
+			// observed 0: these two calls were in the opposite order,
+			// so the split always saw doneAt.IsZero() and fell back to
+			// crediting the whole epoch to collection, every epoch.
 			recordEpochTimingSplit(lastEpochEnd, thisEpochDuration)
+			resetEpochTiming()
 			epochDurationTotal += thisEpochDuration
 			epochsCount++
 			metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
@@ -1683,7 +1690,6 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				deadEpochs = 0
 			}
 			metricCurrentEpoch.Set(float64(stats.Epoch))
-			resetEpochTiming()
 			metricEpochAvgReturn.Set(float64(stats.AverageReturn))
 			recordEpochDiagnostics(stats)
 			metricEpochsTotal.Inc()
@@ -1691,7 +1697,15 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 			metricGradientUpdatesTotal.Add(float64(stats.UpdateCount))
 			thisEpochDuration := time.Since(lastEpochEnd).Seconds()
 			metricEpochDurationSeconds.Observe(thisEpochDuration)
+			// recordEpochTimingSplit must read epochCollectionDoneAt (this
+			// just-finished epoch's own value) before resetEpochTiming
+			// zeroes it for the next epoch - found live 2026-11-24
+			// chasing why rsi_epoch_update_duration_seconds only ever
+			// observed 0: these two calls were in the opposite order,
+			// so the split always saw doneAt.IsZero() and fell back to
+			// crediting the whole epoch to collection, every epoch.
 			recordEpochTimingSplit(lastEpochEnd, thisEpochDuration)
+			resetEpochTiming()
 			epochDurationTotal += thisEpochDuration
 			epochsCount++
 			metricEpochDurationSecondsLifetimeTotal.Set(epochDurationTotal)
