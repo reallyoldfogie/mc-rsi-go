@@ -108,6 +108,10 @@ type flags struct {
 	cloneAreaHeight                       int
 	cloneAreaDepth                        int
 	cloneAreaJitter                       int
+	memoryResetClearRadius                int
+	memorySeedAccurateProb                float64
+	memorySeedInaccurateProb              float64
+	memorySeedInaccurateOffset            int
 	seedTemplateOreCount                  int
 	seedTemplateOreDensityPct             float64
 	seedTemplateOreMinDepth               int
@@ -172,6 +176,10 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.cloneAreaHeight, "clone-area-height", 0, "blocks above -clone-area-from's own Y to include (the air-clearing portion); 0 (the default) uses 4, same as -clear-area-radius's own default")
 	fs.IntVar(&f.cloneAreaDepth, "clone-area-depth", 0, "blocks below -clone-area-from's own Y to include (the ground-healing portion -clear-area-radius never had); 0 (the default) uses 3")
 	fs.IntVar(&f.cloneAreaJitter, "clone-area-jitter", defaultCloneAreaJitter, "picks a uniform-random offset in [-N,+N] blocks for both X and Z of -clone-area-from's own source position, drawn fresh every Reset (rlenv.Config.CloneAreaJitter) - varies *which window* of the template gets cloned, not just where the clone lands (-auto-reset-origin's own jitter already does that). Without this, every episode's seeded ore sits at the exact same position relative to the bot's own spawn, however much the destination itself jitters around the world - found live, 2026-11-07: a policy spectated mid-training mined the identical pattern in the identical relative spot every single episode, a strong sign of a memorized trajectory rather than genuine perception-driven search (docs/plans/21-buried-mining-success.md). Defaults on (unlike every other -clone-area-* flag, which default to off/unchanged) because a fixed template window is exactly the bug this exists to fix - pass 0 explicitly to disable it and keep today's single fixed source. -seed-template-ore-density-pct's own effective seeding radius grows to -clone-area-radius plus this value, and the ore count seeded at startup scales up with it automatically to hold density constant - see that flag's own doc comment.")
+	fs.IntVar(&f.memoryResetClearRadius, "memory-reset-clear-radius", 0, "makes each Reset invalidate every world-memory sighting within this many blocks of the episode's working-area center (rlenv.Config.MemoryResetClearRadius) - for a -clone-area-jitter deployment, where the persistent world-memory store (never reset per episode) otherwise keeps sightings describing ore from a previous episode's completely different cloned window. 0 (the default) disables it. Found necessary live, 2026-11-24: widening -clone-area-radius/-seed-template-ore-count made cross-episode memory staleness suddenly matter (docs/thoughts/ - mine_buried success collapsed 92.8%->2.0%, agents observed standing still spamming 'I don't remember seeing...'), where it previously hadn't under the narrower reshuffle.")
+	fs.Float64Var(&f.memorySeedAccurateProb, "memory-seed-accurate-prob", 0, "probability (rlenv.Config.MemorySeedAccurateProb) that each Reset deliberately seeds a real, freshly-verified MineTargetBlock sighting into memory before the episode starts, rather than waiting for genuine perception - see -memory-seed-inaccurate-prob for the other two legs of this three-way split. Exists because clearing stale memories alone doesn't teach a policy to use memory at all if it's never once had a genuinely useful hit to act on. 0 (the default) disables seeding entirely.")
+	fs.Float64Var(&f.memorySeedInaccurateProb, "memory-seed-inaccurate-prob", 0, "probability (rlenv.Config.MemorySeedInaccurateProb) that each Reset seeds a deliberately *wrong* MineTargetBlock sighting (offset from a real one by -memory-seed-inaccurate-offset blocks) - so the policy also learns not to trust every memory blindly. The remaining probability (1 minus this and -memory-seed-accurate-prob) seeds nothing, same as today. 0 (the default) disables this leg.")
+	fs.IntVar(&f.memorySeedInaccurateOffset, "memory-seed-inaccurate-offset", 0, "blocks the -memory-seed-inaccurate-prob case's seeded sighting is moved from the real position it was based on (rlenv.Config.MemorySeedInaccurateOffset). 0 (the default) falls back to 8.")
 	fs.Float64Var(&f.seedTemplateOreDensityPct, "seed-template-ore-density-pct", 0, "overrides the ore density -seed-template-ore-count/-clone-area-radius's own ratio otherwise implies (instances per (2*radius+1)^2 cells, as a percentage) when the seeding radius is widened for -clone-area-jitter. 0 (the default) derives the density straight from -seed-template-ore-count/-clone-area-radius instead of a hardcoded figure, so it stays correct automatically if either of those ever changes: today's deployed 8 instances across -clone-area-radius 32's 65x65 footprint is already ~0.19%, so leaving this at 0 and raising -clone-area-jitter scales the actual seeded count up to hold that same ~0.19% density across the larger area, rather than leaving the count fixed and thinning density out.")
 	fs.IntVar(&f.seedTemplateOreCount, "seed-template-ore-count", defaultSeedTemplateOreCount, "how many instances of each mine_buried/chain_mine target ore block (curriculum Pool.MineBuriedTargetBlocks + Pool.ChainMineTargetBlocks, deduplicated) to place inside the -clone-area-from template once at trainer startup, before any environment's first Reset clones from it - generalizes runs/buried-block-mining-2026-10-14/gen_template.py (which produced a one-block-type, hand-copy-into-RCON command list, and for at least one run was generated but never actually run) into a repeatable, idempotent startup step: positions are deterministic per block name, so repeat startups re-seed the same spots rather than accumulating stray ore. 0 disables (e.g. a template already seeded by some other means). Ignored unless -clone-area-from is also set and a curriculum config supplies at least one of those two block lists.")
 	fs.IntVar(&f.seedTemplateOreMinDepth, "seed-template-ore-min-depth", defaultSeedTemplateOreMinDepth, "shallowest depth, in blocks below -clone-area-from's own Y, -seed-template-ore-count's placements are drawn from - keep above 0 so ore still requires real digging, not an instantly-visible surface block")
@@ -1100,11 +1108,15 @@ type episodeLimits struct {
 
 	normalizeObservation bool
 
-	cloneAreaFrom   *[3]float64
-	cloneAreaRadius int
-	cloneAreaHeight int
-	cloneAreaDepth  int
-	cloneAreaJitter int
+	cloneAreaFrom              *[3]float64
+	cloneAreaRadius            int
+	cloneAreaHeight            int
+	cloneAreaDepth             int
+	cloneAreaJitter            int
+	memoryResetClearRadius     int
+	memorySeedAccurateProb     float64
+	memorySeedInaccurateProb   float64
+	memorySeedInaccurateOffset int
 }
 
 // episodeLimits builds the episodeLimits every connected environment shares
@@ -1123,6 +1135,11 @@ func (f flags) episodeLimits() episodeLimits {
 		cloneAreaHeight:      f.cloneAreaHeight,
 		cloneAreaDepth:       f.cloneAreaDepth,
 		cloneAreaJitter:      f.cloneAreaJitter,
+
+		memoryResetClearRadius:     f.memoryResetClearRadius,
+		memorySeedAccurateProb:     f.memorySeedAccurateProb,
+		memorySeedInaccurateProb:   f.memorySeedInaccurateProb,
+		memorySeedInaccurateOffset: f.memorySeedInaccurateOffset,
 	}
 	if f.cloneAreaFrom != "" {
 		from := f.cloneAreaFromParsed
@@ -1156,6 +1173,18 @@ func applyEpisodeLimits(cfg *rlenv.Config, limits episodeLimits) {
 		cfg.CloneAreaHeight = limits.cloneAreaHeight
 		cfg.CloneAreaDepth = limits.cloneAreaDepth
 		cfg.CloneAreaJitter = limits.cloneAreaJitter
+	}
+	if cfg.MemoryResetClearRadius == 0 {
+		cfg.MemoryResetClearRadius = limits.memoryResetClearRadius
+	}
+	if cfg.MemorySeedAccurateProb == 0 {
+		cfg.MemorySeedAccurateProb = limits.memorySeedAccurateProb
+	}
+	if cfg.MemorySeedInaccurateProb == 0 {
+		cfg.MemorySeedInaccurateProb = limits.memorySeedInaccurateProb
+	}
+	if cfg.MemorySeedInaccurateOffset == 0 {
+		cfg.MemorySeedInaccurateOffset = limits.memorySeedInaccurateOffset
 	}
 }
 
