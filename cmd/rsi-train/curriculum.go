@@ -39,6 +39,7 @@ type curriculumPoolJSON struct {
 	MineBuriedRequiredToolEnchantments map[string]int `json:"mine_buried_required_tool_enchantments"`
 	MineBuriedExploreDepth             int            `json:"mine_buried_explore_depth"`
 	MineBuriedExploreRadius            int            `json:"mine_buried_explore_radius"`
+	UseMineTargetMemory                bool           `json:"use_mine_target_memory"`
 	ChainMineTargetBlocks              []string       `json:"chain_mine_target_blocks"`
 
 	// SleepSearchRadius (docs/plans/SLEEP_ACTION_PLAN.md, local/untracked)
@@ -125,6 +126,7 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 		MineBuriedRequiredToolEnchantments: cfg.MineBuriedRequiredToolEnchantments,
 		MineBuriedExploreDepth:             cfg.MineBuriedExploreDepth,
 		MineBuriedExploreRadius:            cfg.MineBuriedExploreRadius,
+		UseMineTargetMemory:                cfg.UseMineTargetMemory,
 		ChainMineTargetBlocks:              cfg.ChainMineTargetBlocks,
 
 		SleepSearchRadius:       cfg.SleepSearchRadius,

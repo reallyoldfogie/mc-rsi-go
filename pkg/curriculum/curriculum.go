@@ -100,6 +100,24 @@ type Pool struct {
 	// MineBuriedSearchRadius's own (smaller, intentional) detection range.
 	MineBuriedExploreRadius int
 
+	// UseMineTargetMemory, if true, turns on rlenv.Config.
+	// UseMineTargetMemory for mine_buried and chain_mine (ChainMine
+	// stage) episodes: when live line-of-sight on the buried target is
+	// lost (or never happened), fall back to the persistent world-memory
+	// store's nearest remembered sighting of it, routed through the same
+	// safe dig-there-first ActionGoToTarget navigation a live sighting
+	// lost from view already gets (see that Config field's own doc
+	// comment in mc-agent for why this needed a real fix, not just a
+	// flag, before it was safe to turn on for a buried target at all).
+	// Only useful alongside a persistent world-memory backend actually
+	// being populated with mine-target sightings - see mc-agent-
+	// config.json's own world_memory.backend and, for this feature
+	// specifically, -memory-reset-clear-radius/-memory-seed-accurate-
+	// prob/-memory-seed-inaccurate-prob's own usage text (cmd/rsi-train),
+	// which seed exactly the sightings this reads. false (the default)
+	// means zero behavior change.
+	UseMineTargetMemory bool
+
 	// MineFarTargetOffsets/MineFarBlocks/MineFarSearchRadius pose "go there,
 	// then mine": a mine block is placed beside a goto target sampled from
 	// MineFarTargetOffsets. The search radius must be smaller than the
