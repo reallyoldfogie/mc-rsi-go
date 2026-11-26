@@ -12,14 +12,14 @@ import (
 // taskScoreboardObjective is a dummy scoreboard objective whose own
 // numberformat (Java 1.20.3+) is overridden per-player to show the
 // bot's current curriculum task name ("mine_buried", "chain_mine", ...)
-// instead of a raw score, displayed below their name via the belowname
+// instead of a raw score, displayed below their name via the below_name
 // display slot - lets a spectator see what each bot is doing directly
 // in-game, without the dashboard open. Operator request, 2026-11-25.
 const taskScoreboardObjective = "rsi_task"
 
 // taskScoreboardRCON is the one shared RCON connection every
 // instrumentedEnvironment.Reset (metrics.go) uses to update a player's
-// belowname task label, set once by connectEnvironments if -shared-server
+// below_name task label, set once by connectEnvironments if -shared-server
 // is on (nil otherwise, or if setup fails - this feature is a cosmetic,
 // best-effort spectating aid, never worth failing training startup
 // over). A package-level var rather than threaded through
@@ -33,7 +33,7 @@ const taskScoreboardObjective = "rsi_task"
 var taskScoreboardRCON testenv.RCON
 
 // setUpTaskScoreboard creates taskScoreboardObjective and points
-// belowname at it - called once from connectEnvironments, before any
+// below_name at it - called once from connectEnvironments, before any
 // per-episode label update. Tolerant of a repeat call (e.g. this
 // process restarting against an already-running shared server):
 // "scoreboard objectives add" fails via a plain command-response
@@ -41,19 +41,19 @@ var taskScoreboardRCON testenv.RCON
 // surfaces a transport-level error, never a semantic command failure),
 // so its result is intentionally logged and ignored here - only
 // setdisplay's own result is treated as fatal to setup, and re-pointing
-// belowname at an objective it already shows is always a harmless
+// below_name at an objective it already shows is always a harmless
 // no-op.
 func setUpTaskScoreboard(ctx context.Context, rcon testenv.RCON) error {
 	if _, err := rcon.Exec(ctx, fmt.Sprintf("scoreboard objectives add %s dummy", taskScoreboardObjective)); err != nil {
 		log.Printf("task-scoreboard: creating %s objective: %v (ignoring - likely already exists from an earlier run)", taskScoreboardObjective, err)
 	}
-	if _, err := rcon.Exec(ctx, fmt.Sprintf("scoreboard objectives setdisplay belowname %s", taskScoreboardObjective)); err != nil {
+	if _, err := rcon.Exec(ctx, fmt.Sprintf("scoreboard objectives setdisplay below_name %s", taskScoreboardObjective)); err != nil {
 		return fmt.Errorf("displaying %s below player names: %w", taskScoreboardObjective, err)
 	}
 	return nil
 }
 
-// updateTaskScoreboardLabel sets playerName's belowname text to task via
+// updateTaskScoreboardLabel sets playerName's below_name text to task via
 // taskScoreboardObjective's own numberformat override - see that
 // constant's own doc comment. "scoreboard players set ... 0" is sent
 // first so the line actually appears at all (a player with no score
