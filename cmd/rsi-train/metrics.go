@@ -98,6 +98,19 @@ const (
 
 func setStage(s trainingStage) {
 	metricStage.Set(float64(s))
+	// Fire-and-forget, same reasoning as instrumentedEnvironment.Reset's
+	// own task-label update: a spectating aid (phase_bossbar.go), never
+	// worth blocking this call over - every one of setStage's own
+	// callers is itself in cRL-go/leapfrog's own hot training path.
+	if taskScoreboardRCON != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := updatePhaseBossBar(ctx, taskScoreboardRCON, s); err != nil {
+				log.Printf("phase-bossbar: updating for stage %d: %v", s, err)
+			}
+		}()
+	}
 }
 
 // epochTrajectoriesStarted/epochRolloutSizeTarget mirror

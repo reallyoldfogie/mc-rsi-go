@@ -2667,6 +2667,9 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 		} else if err := setUpTaskScoreboard(ctx, rcon); err != nil {
 			log.Printf("task-scoreboard: setup failed: %v (per-player task labels disabled this run)", err)
 			_ = rcon.Close()
+		} else if err := setUpPhaseBossBar(ctx, rcon); err != nil {
+			log.Printf("phase-bossbar: setup failed: %v (epoch-update/evaluation banner disabled this run)", err)
+			taskScoreboardRCON = rcon // task labels still work even though the bossbar didn't set up
 		} else {
 			taskScoreboardRCON = rcon
 		}
