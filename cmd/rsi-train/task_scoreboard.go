@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 )
@@ -76,4 +77,64 @@ func updateTaskScoreboardLabel(ctx context.Context, rcon testenv.RCON, playerNam
 		return fmt.Errorf("setting %s's %s label to %q: %w", playerName, taskScoreboardObjective, task, err)
 	}
 	return nil
+}
+
+// reconnectingLabel is what announceReconnecting overwrites a bot's task
+// label with - distinct from any real curriculum task name (all lowercase
+// identifiers with underscores, never this), so a spectator can tell a
+// bot that's frozen because its own connection just dropped (self-healing
+// within seconds - see reconnectingEnvironment.recoverFromDisconnect,
+// reconnecting_env.go) apart from one genuinely stuck mid-task, which
+// otherwise look identical from outside the game. Found live, 2026-11-25:
+// a plain network timeout kick on one bot was mistaken for a stuck
+// training bug while spectating.
+const reconnectingLabel = "reconnecting..."
+
+// announceReconnecting overwrites playerName's task label with
+// reconnectingLabel - call once, right when reconnectingEnvironment
+// first detects the lost connection (before its own retry loop), not
+// repeated per attempt. Fire-and-forget, same reasoning as every other
+// label update in this file: never worth blocking recovery over.
+func announceReconnecting(username string) {
+	if taskScoreboardRCON == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := updateTaskScoreboardLabel(ctx, taskScoreboardRCON, username, reconnectingLabel); err != nil {
+			log.Printf("task-scoreboard: announcing %s's reconnect: %v", username, err)
+		}
+	}()
+}
+
+// restoreTaskLabelAfterReconnect looks up index's own last-recorded task
+// (agentSnapshot.Task - whatever the most recent Reset before the
+// disconnect set it to, dashboard.go) and reapplies it over
+// reconnectingLabel, via the same registry.updateEpisode callback shape
+// instrumentedEnvironment.Reset's own label update already uses to read
+// Username alongside a field in one locked pass. Called once reconnect
+// either succeeds or gives up for good (reconnecting_env.go) - on
+// success, the label is correct again immediately rather than stuck on
+// reconnectingLabel until whenever this episode happens to end on its
+// own; on final failure the run is stopping anyway (recoverFromDisconnect
+// already called stop()), so this is harmless, moot cleanup. A blank
+// task (nothing ever recorded yet, e.g. a disconnect before this bot's
+// very first episode) is left alone rather than writing an empty label.
+func restoreTaskLabelAfterReconnect(registry *agentRegistry, index int, username string) {
+	if taskScoreboardRCON == nil {
+		return
+	}
+	var task string
+	registry.updateEpisode(index, func(s *agentSnapshot) { task = s.Task })
+	if task == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := updateTaskScoreboardLabel(ctx, taskScoreboardRCON, username, task); err != nil {
+			log.Printf("task-scoreboard: restoring %s's label to %q after reconnect: %v", username, task, err)
+		}
+	}()
 }

@@ -203,6 +203,8 @@ func (e *reconnectingEnvironment) recoverFromDisconnect(ctx context.Context) err
 	default:
 		return nil
 	}
+	announceReconnecting(e.username)
+	defer restoreTaskLabelAfterReconnect(e.registry, e.index, e.username)
 	if escalate := e.tracker.reportExit(e.username, time.Now()); escalate {
 		log.Printf("training agent %s exited unexpectedly and the exit tracker says this looks systemic (>50%% of agents in close succession) - stopping the run for a full restart instead of reconnecting individually", e.username)
 		e.stop()
