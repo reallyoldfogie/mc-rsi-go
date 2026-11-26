@@ -2658,6 +2658,18 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 		if err := applySharedServerGamerules(ctx, base.RCON.Address, base.RCON.Password, version); err != nil {
 			return nil, [3]float64{}, fmt.Errorf("applying shared-server gamerules: %w", err)
 		}
+		// Cosmetic spectating aid (see taskScoreboardRCON's own doc
+		// comment) - never worth failing training startup over, so a
+		// dial or setup failure is logged and left at nil rather than
+		// returned as an error here.
+		if rcon, err := agent.DialRCON(ctx, base.RCON.Address, base.RCON.Password, version); err != nil {
+			log.Printf("task-scoreboard: dialing RCON: %v (per-player task labels disabled this run)", err)
+		} else if err := setUpTaskScoreboard(ctx, rcon); err != nil {
+			log.Printf("task-scoreboard: setup failed: %v (per-player task labels disabled this run)", err)
+			_ = rcon.Close()
+		} else {
+			taskScoreboardRCON = rcon
+		}
 	}
 	// Runs once, before any bot connects or clones from the template -
 	// same placement rationale as applySharedServerGamerules above, but

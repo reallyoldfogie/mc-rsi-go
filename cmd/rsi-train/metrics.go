@@ -1066,6 +1066,7 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 	if !evaluationInProgress.Load() {
 		recordTrajectoryStarted()
 	}
+	var labelPlayerName string
 	e.registry.updateEpisode(e.index, func(s *agentSnapshot) {
 		s.Task = task
 		s.Phase = episodeLengthPhase()
@@ -1080,7 +1081,22 @@ func (e *instrumentedEnvironment) Reset(ctx context.Context) (rl.Observation, er
 		s.hasTarget = hasTarget
 		s.targetOffset = targetOffset
 		s.Target = nil
+		labelPlayerName = s.Username
 	})
+	// Fire-and-forget: a spectating aid (see taskScoreboardRCON's own
+	// doc comment, task_scoreboard.go), never worth blocking or failing
+	// this Reset over. Its own context is independent of ctx (which may
+	// already be past its useful life by the time this runs) and bounded
+	// on its own, not tied to Reset's caller waiting on it.
+	if taskScoreboardRCON != nil && task != "" {
+		go func() {
+			labelCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := updateTaskScoreboardLabel(labelCtx, taskScoreboardRCON, labelPlayerName, task); err != nil {
+				log.Printf("task-scoreboard: updating %s's label to %q: %v", labelPlayerName, task, err)
+			}
+		}()
+	}
 	return obs, nil
 }
 
