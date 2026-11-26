@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
@@ -90,28 +91,84 @@ func showPhaseBossBar(ctx context.Context, rcon testenv.RCON, text, color string
 	return nil
 }
 
+// phaseBossBarProgress coalesces updatePhaseBossBarProgress's own calls
+// (one per minibatch Adam update - potentially many per second) into at
+// most one in-flight RCON round trip at a time, always carrying the
+// latest completed/total rather than queuing every call - see
+// updatePhaseBossBarProgress's own doc comment for the bug this fixes:
+// spawning an independent goroutine per call let them race for
+// rconClient.Exec's own per-address mutex (mc-client-test-go/testenv/
+// rcon.go) in no particular order, so a late call reporting
+// "almost done" could win that race ahead of an earlier "just started"
+// one - found live, 2026-11-25, spectating: the bar showed immediately
+// full instead of visibly filling.
+var phaseBossBarProgress struct {
+	mu        sync.Mutex
+	completed int
+	total     int
+	pending   bool
+}
+
 // updatePhaseBossBarProgress sets phaseBossBarID's own vanilla fill
 // value/max to reflect completed/total minibatch Adam updates during the
 // PPO-update phase - wired as leapfrog.Config.OnUpdateProgress (main.go),
 // which by construction only ever fires while updatePhaseBossBar has
 // already shown the bar for stageTrainingUpdate, so this never needs its
-// own stage check or visibility call. total is re-sent every call rather
-// than once per epoch purely for simplicity - setting it to the value it
-// already has is a harmless no-op. Fire-and-forget, same reasoning as
-// every other label/bossbar update in this file.
+// own stage check or visibility call. Never blocks the training loop
+// that calls it (recurrent_trainer.go's own RunEpoch runs this
+// synchronously between minibatches) - see phaseBossBarProgress's own
+// doc comment for why this records the latest value and returns
+// immediately rather than making its own RCON calls inline.
 func updatePhaseBossBarProgress(completed, total int) {
 	if taskScoreboardRCON == nil || total <= 0 {
 		return
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s max %d", phaseBossBarID, total)); err != nil {
-			log.Printf("phase-bossbar: setting %s max: %v", phaseBossBarID, err)
+	phaseBossBarProgress.mu.Lock()
+	phaseBossBarProgress.completed = completed
+	phaseBossBarProgress.total = total
+	alreadyFlushing := phaseBossBarProgress.pending
+	phaseBossBarProgress.pending = true
+	phaseBossBarProgress.mu.Unlock()
+	if alreadyFlushing {
+		// A flush is already in flight (or about to start) and will pick
+		// up this newer value when it checks again below - no second
+		// goroutine needed.
+		return
+	}
+	go flushPhaseBossBarProgress()
+}
+
+// flushPhaseBossBarProgress sends exactly one RCON round trip for
+// phaseBossBarProgress's current value, then checks whether a newer one
+// arrived while it was sending - if so, it loops and sends that one too,
+// rather than exiting and letting updatePhaseBossBarProgress spawn a
+// fresh goroutine (same outcome, but this avoids the tiny window where
+// two could briefly run at once). Exits once it's caught up.
+func flushPhaseBossBarProgress() {
+	for {
+		phaseBossBarProgress.mu.Lock()
+		completed := phaseBossBarProgress.completed
+		total := phaseBossBarProgress.total
+		phaseBossBarProgress.pending = false
+		phaseBossBarProgress.mu.Unlock()
+
+		func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s max %d", phaseBossBarID, total)); err != nil {
+				log.Printf("phase-bossbar: setting %s max: %v", phaseBossBarID, err)
+				return
+			}
+			if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s value %d", phaseBossBarID, completed)); err != nil {
+				log.Printf("phase-bossbar: setting %s value: %v", phaseBossBarID, err)
+			}
+		}()
+
+		phaseBossBarProgress.mu.Lock()
+		stillPending := phaseBossBarProgress.pending
+		phaseBossBarProgress.mu.Unlock()
+		if !stillPending {
 			return
 		}
-		if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s value %d", phaseBossBarID, completed)); err != nil {
-			log.Printf("phase-bossbar: setting %s value: %v", phaseBossBarID, err)
-		}
-	}()
+	}
 }
