@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 )
@@ -87,4 +88,30 @@ func showPhaseBossBar(ctx context.Context, rcon testenv.RCON, text, color string
 		return fmt.Errorf("showing %s: %w", phaseBossBarID, err)
 	}
 	return nil
+}
+
+// updatePhaseBossBarProgress sets phaseBossBarID's own vanilla fill
+// value/max to reflect completed/total minibatch Adam updates during the
+// PPO-update phase - wired as leapfrog.Config.OnUpdateProgress (main.go),
+// which by construction only ever fires while updatePhaseBossBar has
+// already shown the bar for stageTrainingUpdate, so this never needs its
+// own stage check or visibility call. total is re-sent every call rather
+// than once per epoch purely for simplicity - setting it to the value it
+// already has is a harmless no-op. Fire-and-forget, same reasoning as
+// every other label/bossbar update in this file.
+func updatePhaseBossBarProgress(completed, total int) {
+	if taskScoreboardRCON == nil || total <= 0 {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s max %d", phaseBossBarID, total)); err != nil {
+			log.Printf("phase-bossbar: setting %s max: %v", phaseBossBarID, err)
+			return
+		}
+		if _, err := taskScoreboardRCON.Exec(ctx, fmt.Sprintf("bossbar set %s value %d", phaseBossBarID, completed)); err != nil {
+			log.Printf("phase-bossbar: setting %s value: %v", phaseBossBarID, err)
+		}
+	}()
 }

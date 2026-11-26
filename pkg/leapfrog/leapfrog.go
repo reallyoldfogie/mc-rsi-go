@@ -384,6 +384,18 @@ type Config[P RecurrentOrNot] struct {
 	// epoch's rollouts to a later one that never asked for them.
 	ResumeRollouts []*ppo.RecurrentRollout
 
+	// OnUpdateProgress, if set, is called once after every minibatch Adam
+	// update during an epoch's PPO-update phase (after rollout collection
+	// finishes, before OnEpoch) - the update-phase counterpart to
+	// OnRolloutCollected, letting a caller drive a live progress
+	// indicator for the one phase per epoch that otherwise gives no sign
+	// of how far along it is until the whole epoch returns. Only the
+	// recurrent trainer supports this today (see
+	// ppo.RecurrentTrainer.SetUpdateProgress), same capability check as
+	// OnRolloutCollected - silently ignored for P = *actorcritic.Params.
+	// nil (the default) costs nothing extra.
+	OnUpdateProgress ppo.MinibatchProgress
+
 	// OnEvalEpisode, if set, is called once for every evaluation episode
 	// Round's single-candidate path (cfg.StudentCandidates <= 1) completes
 	// during either the Teacher or Student evaluation phase, with that
@@ -436,6 +448,15 @@ type rolloutResumeTrainer interface {
 	// type assertion below would just always report ok=false).
 	SetRolloutProgress(fn ppo.RolloutCollected)
 	ResumeRollouts(rollouts []*ppo.RecurrentRollout)
+}
+
+// updateProgressTrainer is implemented by a trainer that supports live
+// PPO-update-phase progress reporting (today, only ppo.RecurrentTrainer)
+// - same capability-check reasoning as rolloutResumeTrainer, and the
+// same identical-named-type requirement on fn's parameter (see that
+// interface's own doc comment). See Config.OnUpdateProgress.
+type updateProgressTrainer interface {
+	SetUpdateProgress(fn ppo.MinibatchProgress)
 }
 
 // EvalSide identifies which side of a leapfrog comparison
@@ -732,6 +753,7 @@ func trainCandidates[P RecurrentOrNot](ctx context.Context, envs []rl.Environmen
 				candidateCfg.OnOptimizerRestoreFailed = nil
 				candidateCfg.OnRolloutCollected = nil
 				candidateCfg.ResumeRollouts = nil
+				candidateCfg.OnUpdateProgress = nil
 				candidateCfg.ResumeStudent = zero
 				candidateCfg.ResumeStudentStartEpoch = 0
 				candidateCfg.ResumeOptimizerState = nil
@@ -822,6 +844,9 @@ func trainStudent[P RecurrentOrNot](ctx context.Context, envs []rl.Environment, 
 		if cfg.ResumeRollouts != nil {
 			resumer.ResumeRollouts(cfg.ResumeRollouts)
 		}
+	}
+	if progressor, ok := trainer.(updateProgressTrainer); ok && cfg.OnUpdateProgress != nil {
+		progressor.SetUpdateProgress(cfg.OnUpdateProgress)
 	}
 
 	for epoch := startEpoch; epoch < cfg.EpochsPerGeneration; epoch++ {

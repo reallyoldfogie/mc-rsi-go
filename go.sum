@@ -80,6 +80,8 @@ github.com/prometheus/procfs v0.21.1 h1:GljZCt+zSTS+NZq88cyQ1LjZ+RCHp3uVuabBWA5+
 github.com/prometheus/procfs v0.21.1/go.mod h1:aB55Cww9pdSJVHk0hUf0inxWyyjPogFIjmHKYgMKmtY=
 github.com/reallyoldfogie/cRL-go v0.18.0 h1:F5Z8VICY5RupAUmyFJHyhL3rJNI+oPodlf/Ef1pVJsA=
 github.com/reallyoldfogie/cRL-go v0.18.0/go.mod h1:c6lzmi43NkPlydZ68j6bjKQQdxG3b6GLTVM4HCbt/Dg=
+github.com/reallyoldfogie/cRL-go v0.18.1 h1:wvS3gDHUrCzS5kWuW6rjUGiQRBp5bFP2V1JUIrsoamQ=
+github.com/reallyoldfogie/cRL-go v0.18.1/go.mod h1:c6lzmi43NkPlydZ68j6bjKQQdxG3b6GLTVM4HCbt/Dg=
 github.com/reallyoldfogie/mc-agent v0.0.103 h1:sq3d/6Up0Q3ZtrG3dt1HU6tdK8Bt8GSH96iK2HfB/IM=
 github.com/reallyoldfogie/mc-agent v0.0.103/go.mod h1:QQXWz67ezwmDjPl1QeS9mS8zc9MYK+bKI6qZomc6IlQ=
 github.com/reallyoldfogie/mc-agent v0.0.105 h1:CXPJBWHa+9xCWtpqo+MeqDlfjQpPICQE/co4bpNgGXc=

@@ -1684,6 +1684,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				log.Printf("  epoch %d: persisting rollout %d for crash recovery: %v", epoch, index, err)
 			}
 		},
+		OnUpdateProgress:   func(epoch, completed, total int) { updatePhaseBossBarProgress(completed, total) },
 		OnBeforeEvaluation: markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected))),
 		OnEpoch: func(stats ppo.EpochStats, params *actorcritic.RecurrentParams) {
 			madeEpochProgress = true
