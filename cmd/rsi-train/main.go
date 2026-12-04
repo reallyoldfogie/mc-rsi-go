@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -393,7 +394,39 @@ func run(args []string) error {
 		startMetricsServer(f.metricsAddr, exporter, envCountReq, restartReq, agents)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// Hand-rolled equivalent of signal.NotifyContext, logging *why* ctx was
+	// cancelled - an OS signal (which one) or an explicit stop() call (full
+	// stack, since several internal paths - health.go's dead-network check,
+	// restart.go's restart endpoint, reconnecting_env.go's exit-tracker
+	// escalation and reconnect exhaustion - call the same stop()). Added
+	// 2026-12-01 chasing docs/bugs/unexplained-sigterm-crash-loop.md, where
+	// the run exits via this ctx with none of those four logging their own
+	// distinctive message first.
+	ctx, cancel := context.WithCancel(context.Background())
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	var stopOnce sync.Once
+	// stop and the goroutine below race to fire stopOnce first; whichever
+	// wins determines which log line - and thus which cause - is recorded.
+	stop := func() {
+		stopOnce.Do(func() {
+			log.Printf("run: stop() called explicitly, caller stack:\n%s", debug.Stack())
+			signal.Stop(sigCh)
+			cancel()
+		})
+	}
+	go func() {
+		select {
+		case sig := <-sigCh:
+			stopOnce.Do(func() {
+				log.Printf("run: stopping - received OS signal %v", sig)
+				signal.Stop(sigCh)
+				cancel()
+			})
+		case <-ctx.Done():
+			signal.Stop(sigCh)
+		}
+	}()
 	defer stop()
 	var tunnel *sshtunnel.Tunnel
 	if f.sshTarget != "" {
@@ -459,7 +492,7 @@ func run(args []string) error {
 		agents.add(c.username, c.agent)
 		index := i
 		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: i}
-		envs[i] = newReconnectingEnvironment(inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker)
+		envs[i] = newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker, c.stopWatch)
 	}
 	if state, ok := loadPersistedTrainingState(f.checkpointDir + "/interim"); ok && len(state.Environments) > 0 {
 		if err := restoreEnvironmentStates(envs, state.Environments); err != nil {
@@ -843,8 +876,8 @@ func run(args []string) error {
 		if f.seedCandidatesFromArchive {
 			cfg.CandidateSeeds = buildCandidateSeeds(f.checkpointDir, environmentID, teacherParams, f.studentCandidates, lineage.PlainCodec, rng)
 		}
-		start := time.Now()
-		lastEpochEnd = start
+		start := roundStart(interimDir, round)
+		lastEpochEnd = time.Now()
 		result, err := leapfrog.Round(ctx, envs, teacherParams, cfg, leapfrog.PlainSeams, rng)
 		// leapfrog.Round has no "evaluation ended" hook to clear this from
 		// inside (only OnBeforeEvaluation, which sets it) - Round returning,
@@ -1366,6 +1399,49 @@ func applySharedServerWorkingArea(cfg *rlenv.Config, sharedBase [3]float64, inde
 	origin := [3]float64{sharedBase[0] + offset[0], sharedBase[1] + offset[1], sharedBase[2] + offset[2]}
 	cfg.ResetOrigin = &origin
 	log.Printf("shared-server: bot %d working area at (%.1f,%.1f,%.1f)", index, origin[0], origin[1], origin[2])
+}
+
+// applyRCONSpawnpoint sets botName's vanilla respawn point (/spawnpoint,
+// a bed-equivalent without needing an actual bed) to cfg.ResetOrigin -
+// added 2026-12-03 after tracing a mine_buried bot's own repeated
+// "goal unreachable" failures to death+respawn: a suffocation death
+// (cloneArea pasting over an occupied bot - see cloneArea's own doc
+// comment) respawns the bot at the world's default spawn point, far from
+// any working area, and world.Manager.Reset's own blanket cache wipe on
+// respawn means the bot rebuilds its world knowledge from scratch out
+// there before the next episode's reset-origin teleport fixes its
+// position again - the gap in between is exactly where a stuck,
+// never-reachable pathfinding target was observed live for 23 minutes
+// (environment.go's cloneArea comment). Pointing the actual in-game
+// respawn point at this bot's own ResetOrigin means a death never sends
+// it anywhere else in the first place, regardless of how long that gap
+// lasts.
+//
+// A no-op if cfg.ResetOrigin is nil (nothing to point at yet) or
+// rconAddress is "" (RCON not configured) - deliberately silent/non-
+// fatal otherwise too: this is a resilience improvement on top of normal
+// per-episode teleportation, not something startup should ever block or
+// fail on.
+func applyRCONSpawnpoint(ctx context.Context, cfg *rlenv.Config, botName, rconAddress, rconPassword string, version testenv.MinecraftVersion) {
+	if cfg.ResetOrigin == nil || rconAddress == "" {
+		return
+	}
+	origin := *cfg.ResetOrigin
+	rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword, version)
+	if err != nil {
+		log.Printf("spawnpoint: dialing RCON for %s: %v", botName, err)
+		return
+	}
+	if rcon == nil {
+		return
+	}
+	defer func() { _ = rcon.Close() }()
+	cmd := fmt.Sprintf("spawnpoint %s %d %d %d", botName, int(math.Floor(origin[0])), int(math.Floor(origin[1])), int(math.Floor(origin[2])))
+	if _, err := rcon.Exec(ctx, cmd); err != nil {
+		log.Printf("spawnpoint: setting %s's respawn point to (%d,%d,%d): %v", botName, int(math.Floor(origin[0])), int(math.Floor(origin[1])), int(math.Floor(origin[2])), err)
+		return
+	}
+	log.Printf("spawnpoint: %s's respawn point set to (%d,%d,%d)", botName, int(math.Floor(origin[0])), int(math.Floor(origin[1])), int(math.Floor(origin[2])))
 }
 
 // sharedServerGamerules is applied once, automatically, whenever
@@ -1917,8 +1993,8 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 		if f.seedCandidatesFromArchive {
 			cfg.CandidateSeeds = buildCandidateSeeds(f.checkpointDir, environmentID, teacherParams, f.studentCandidates, lineage.RecurrentCodec, rng)
 		}
-		start := time.Now()
-		lastEpochEnd = start
+		start := roundStart(interimDir, round)
+		lastEpochEnd = time.Now()
 		result, err := leapfrog.Round(ctx, envs, teacherParams, cfg, leapfrog.RecurrentSeams, rng)
 		setEvaluationInProgress(false)
 		cfg.ResumeStudent = nil
@@ -2793,6 +2869,7 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 			}
 			applySharedServerWorkingArea(&envCfg, resolvedBase, i, separationChunks)
 		}
+		applyRCONSpawnpoint(ctx, &envCfg, settings.Connection.Name, settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(settings.Connection.Version))
 		if curriculumPool != nil {
 			// See craftIngredientSeeder's own doc comment: this is also what
 			// turns on mc-agent's own seedFarTargets/seedChain path for
@@ -2989,7 +3066,7 @@ func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected [
 		agents.add(c.username, c.agent)
 		connected = append(connected, c)
 		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: index}
-		envs = append(envs, newReconnectingEnvironment(inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker))
+		envs = append(envs, newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker, c.stopWatch))
 	}
 	exitTracker.setTotal(len(connected))
 	return connected, envs, nil
@@ -2997,10 +3074,16 @@ func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected [
 
 // watchForUnexpectedExit starts the background watcher that notices c's
 // live bot session ending on its own (e.g. the .agentStop file, a
-// dropped connection) - competition-only now: training handles this
-// itself via reconnectingEnvironment (see its own doc comment), which
-// reacts to a dead connection synchronously from inside Step/Reset
-// rather than needing a separate watcher goroutine racing against it.
+// dropped connection) - competition-only: training has its own
+// equivalent watchdog instead (reconnectingEnvironment.watchLiveness,
+// see its own doc comment), rather than this function, because
+// training's recovery unit is one env's Step/Reset call, not an entire
+// per-competitor Train() call the way onExit below assumes. (Training
+// used to rely solely on reconnectingEnvironment's synchronous
+// in-Step/Reset detection, on the belief that a separate watcher
+// goroutine was unnecessary - disproven by
+// docs/bugs/disconnect-recovery-nested-retries-slow.md's 2026-11-30/
+// 12-01 recurrence, which is what watchLiveness now exists to fix.)
 // Exits quietly, without calling onExit, if c.stopWatch is closed first,
 // which marks the exit as intentional (see reconcileEnvCount's
 // scale-down path, the only place that happens).

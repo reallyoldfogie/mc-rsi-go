@@ -111,6 +111,19 @@ const (
 // top-level calls (lock acquired and released in full each time), never
 // nested inside one another, so this never has to fight
 // instrumentedEnvironment's own locking in replaceAgentEnvironment.
+//
+// Also runs its own watchLiveness watchdog (started in
+// newReconnectingEnvironment, see that doc comment) alongside the
+// synchronous Step/Reset path above - found live, 2026-11-30/12-01
+// (docs/bugs/disconnect-recovery-nested-retries-slow.md's recurrence),
+// that the synchronous path alone can go unconsulted for the better
+// part of 40 minutes: connectionLost() is only ever checked once the
+// wrapped Step/Reset call *returns* an error, and instrumentedEnvironment's
+// own 6x Reset retry plus rlenv.Environment.Reset's own 3x inner retry
+// (each "succeeding" at the RCON layer against a definitely-dead
+// connection) can keep that call from returning at all for a very long
+// time. The watchdog doesn't replace that path - it just gives it a
+// context it can actually act on partway through, instead of only after.
 type reconnectingEnvironment struct {
 	*instrumentedEnvironment
 
@@ -122,9 +135,15 @@ type reconnectingEnvironment struct {
 	updateDashboardAgent func(models.Agent)
 	stop                 context.CancelFunc
 	tracker              *agentExitTracker
+
+	// activeCancel cancels the context currently passed to whichever
+	// instrumentedEnvironment Step/Reset call is in flight right now, if
+	// any - nil whenever no call is in flight. Set and cleared only by
+	// withLivenessWatchdog (always under mu); read only by watchLiveness.
+	activeCancel context.CancelFunc
 }
 
-func newReconnectingEnvironment(inst *instrumentedEnvironment, agent models.Agent, username string, reconnectFn func(context.Context) (connectedEnvironment, error), updateDashboardAgent func(models.Agent), stop context.CancelFunc, tracker *agentExitTracker) *reconnectingEnvironment {
+func newReconnectingEnvironment(ctx context.Context, inst *instrumentedEnvironment, agent models.Agent, username string, reconnectFn func(context.Context) (connectedEnvironment, error), updateDashboardAgent func(models.Agent), stop context.CancelFunc, tracker *agentExitTracker, stopWatch <-chan struct{}) *reconnectingEnvironment {
 	e := &reconnectingEnvironment{
 		instrumentedEnvironment: inst,
 		agent:                   agent,
@@ -140,29 +159,141 @@ func newReconnectingEnvironment(inst *instrumentedEnvironment, agent models.Agen
 	// here, in the one place a reconnectingEnvironment is ever built,
 	// rather than leaving every call site responsible for remembering it.
 	inst.connectionLost = e.connectionLost
+	go e.watchLiveness(ctx, stopWatch)
 	return e
 }
 
+// withLivenessWatchdog runs fn with a context derived from ctx that
+// watchLiveness can cancel the instant it notices e.agent.Done() close -
+// regardless of how deep inside fn (agent.TeleportTo's or
+// waitForChunkLoaded's own poll loops in mc-agent/agent/rl_seed.go,
+// rlenv.Environment.Reset's outer retry, instrumentedEnvironment.Reset's
+// outer retry) that moment finds it. Every one of those layers already
+// selects on ctx.Done() instead of blindly sleeping (confirmed by
+// reading each one investigating the 2026-11-30/12-01 recurrence of
+// docs/bugs/disconnect-recovery-nested-retries-slow.md) - they just
+// never had a ctx that anything actually cancelled on a dead connection.
+// This is what gives Step/Reset that ctx, scoped to exactly the one call
+// in flight so a cancellation here can never reach any other agent's
+// env.
+//
+// Registering/clearing activeCancel happens around fn, not inside it, so
+// a call that returns normally (success or an unrelated error) leaves
+// nothing for a later, unrelated watchdog tick to cancel.
+func withLivenessWatchdog[T any](e *reconnectingEnvironment, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	callCtx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.activeCancel = cancel
+	e.mu.Unlock()
+	result, err := fn(callCtx)
+	e.mu.Lock()
+	e.activeCancel = nil
+	e.mu.Unlock()
+	cancel()
+	return result, err
+}
+
+// watchdogPollInterval is how often watchLiveness checks the current
+// agent's liveness. Far tighter than anything this exists to catch
+// (minutes of nested-retry cascade - see watchLiveness's own doc
+// comment), and cheap enough for one goroutine per agent (16-ish,
+// typically) to poll this often indefinitely.
+const watchdogPollInterval = 200 * time.Millisecond
+
+// watchLiveness is reconnectingEnvironment's own independent watchdog,
+// built from the operator's own suggestion (2026-12-01) and modeled on
+// the Minecraft server's own "Server Watchdog" thread (see mc-agent's
+// docs/bugs/teleportto-position-sync-unreliable-under-load.md for that
+// one): something that notices a dead connection on its own schedule,
+// instead of waiting for it to surface as a Step/Reset error through
+// however many nested retry layers happen to be mid-flight. See
+// docs/bugs/disconnect-recovery-nested-retries-slow.md's 2026-11-30/
+// 12-01 recurrence for why that wait can be unbounded in practice (39m41s
+// observed) even though agent.Done() itself closed within the same
+// instant the connection actually died.
+//
+// Polls rather than selecting directly on agent.Done() in a loop,
+// specifically so it naturally picks up a fresh agent (and that agent's
+// own fresh Done()) after recoverFromDisconnect swaps e.agent - re-
+// reading e.agent every tick is enough, no separate "the agent changed"
+// signal needed. Cancelling activeCancel when it's nil (no call in
+// flight right now) or when it's already been cancelled is always a
+// harmless no-op, so this never needs to track whether a given dead
+// agent has already been "handled" - it can just keep firing every tick
+// until recoverFromDisconnect finally swaps in a live one.
+//
+// Exits on ctx (the whole run ending) or stopWatch (this one environment
+// being torn down intentionally by reconcileEnvCount's scale-down path -
+// see connectedEnvironment.stopWatch's own doc comment) closing, same
+// two exit conditions watchForUnexpectedExit already uses for the
+// competition-mode equivalent of this watchdog.
+func (e *reconnectingEnvironment) watchLiveness(ctx context.Context, stopWatch <-chan struct{}) {
+	ticker := time.NewTicker(watchdogPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stopWatch:
+			return
+		case <-ticker.C:
+		}
+		e.mu.Lock()
+		agent := e.agent
+		cancel := e.activeCancel
+		e.mu.Unlock()
+		if agent == nil || cancel == nil {
+			continue
+		}
+		done := agent.Done()
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+			cancel()
+		default:
+		}
+	}
+}
+
 func (e *reconnectingEnvironment) Step(ctx context.Context, action rl.Action) (rl.StepResult, error) {
-	result, err := e.instrumentedEnvironment.Step(ctx, action)
+	result, err := withLivenessWatchdog(e, ctx, func(callCtx context.Context) (rl.StepResult, error) {
+		return e.instrumentedEnvironment.Step(callCtx, action)
+	})
 	if err == nil || !e.connectionLost() {
 		return result, err
 	}
 	if recErr := e.recoverFromDisconnect(ctx); recErr != nil {
 		return result, err
 	}
-	return e.instrumentedEnvironment.Step(ctx, action)
+	// recoverFromDisconnect just replaced the wrapped environment with a
+	// fresh one (replaceAgentEnvironment) that has never had Reset called
+	// on it - retrying with another Step here, as this used to do, hit
+	// rlenv's own "Step called before Reset" guard on every single
+	// reconnect-mid-episode, which ppo/leapfrog treat as a fatal error
+	// with no recovery, taking the whole run down (found 2026-12-01
+	// chasing what looked like an external SIGTERM crash loop - this
+	// was the actual root cause nearly every time). Reporting Done instead
+	// ends this one trajectory early, exactly like any other truncation;
+	// collectRecurrentTrajectoryFromEnv's own Reset at the start of its
+	// next call is what actually initializes the fresh environment.
+	return rl.StepResult{Done: true}, nil
 }
 
 func (e *reconnectingEnvironment) Reset(ctx context.Context) (rl.Observation, error) {
-	obs, err := e.instrumentedEnvironment.Reset(ctx)
+	obs, err := withLivenessWatchdog(e, ctx, func(callCtx context.Context) (rl.Observation, error) {
+		return e.instrumentedEnvironment.Reset(callCtx)
+	})
 	if err == nil || !e.connectionLost() {
 		return obs, err
 	}
 	if recErr := e.recoverFromDisconnect(ctx); recErr != nil {
 		return obs, err
 	}
-	return e.instrumentedEnvironment.Reset(ctx)
+	return withLivenessWatchdog(e, ctx, func(callCtx context.Context) (rl.Observation, error) {
+		return e.instrumentedEnvironment.Reset(callCtx)
+	})
 }
 
 // connectionLost reports whether the Step/Reset error that was just

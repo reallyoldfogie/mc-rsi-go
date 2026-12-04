@@ -15,6 +15,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/models"
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	mctesting "github.com/reallyoldfogie/mc-agent/testing"
+	"github.com/reallyoldfogie/mc-client-test-go/testenv"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/nethealth"
@@ -387,6 +388,21 @@ func TestApplySharedServerWorkingAreaIgnoresAnyPreexistingResetOrigin(t *testing
 	require.NotNil(t, cfg.ResetOrigin)
 	assert.Equal(t, [3]float64{100 + 16*16, 5, -50}, *cfg.ResetOrigin,
 		"must overwrite cfg.ResetOrigin from sharedBase, ignoring whatever was already there")
+}
+
+func TestApplyRCONSpawnpointNoOpsWithoutResetOrigin(t *testing.T) {
+	cfg := rlenv.Config{}
+
+	// No real RCON server is reachable at this address; a no-op before
+	// dialing is the only way this returns without hanging/erroring.
+	applyRCONSpawnpoint(context.Background(), &cfg, "bot1", "127.0.0.1:25575", "", testenv.MinecraftVersion("1.21.5"))
+}
+
+func TestApplyRCONSpawnpointNoOpsWithoutRCON(t *testing.T) {
+	origin := [3]float64{10, 20, 30}
+	cfg := rlenv.Config{ResetOrigin: &origin}
+
+	applyRCONSpawnpoint(context.Background(), &cfg, "bot1", "", "", testenv.MinecraftVersion("1.21.5"))
 }
 
 // TestLoadOrInitTeacherCreatesAndPersistsGenerationZero verifies the
