@@ -80,8 +80,8 @@ github.com/prometheus/procfs v0.21.1 h1:GljZCt+zSTS+NZq88cyQ1LjZ+RCHp3uVuabBWA5+
 github.com/prometheus/procfs v0.21.1/go.mod h1:aB55Cww9pdSJVHk0hUf0inxWyyjPogFIjmHKYgMKmtY=
 github.com/reallyoldfogie/cRL-go v0.18.1 h1:wvS3gDHUrCzS5kWuW6rjUGiQRBp5bFP2V1JUIrsoamQ=
 github.com/reallyoldfogie/cRL-go v0.18.1/go.mod h1:c6lzmi43NkPlydZ68j6bjKQQdxG3b6GLTVM4HCbt/Dg=
-github.com/reallyoldfogie/mc-agent v0.0.126 h1:R5+O5fNoLxAuPIKVQjdupyf1NNBdTVUwXFPpVDYhNKE=
-github.com/reallyoldfogie/mc-agent v0.0.126/go.mod h1:H5CS6oSZG7ldVFAG+gdcCqCg+PhLPsrDUltR2g8rFJs=
+github.com/reallyoldfogie/mc-agent v0.0.129 h1:rvlAM3THdW7zT21YKHHGbsl2YaCfEbNbSddur2AfMsY=
+github.com/reallyoldfogie/mc-agent v0.0.129/go.mod h1:H5CS6oSZG7ldVFAG+gdcCqCg+PhLPsrDUltR2g8rFJs=
 github.com/reallyoldfogie/mc-bot-go v0.2.8 h1:SdHG0l3tEk6fJMJzgNDoenVRzhL+djlTvQLAfdqvyq8=
 github.com/reallyoldfogie/mc-bot-go v0.2.8/go.mod h1:a1PEyOa8tw4vgLPQHSKKYUkQmyxNV5Btdt9e+UVuDgA=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0 h1:e2TeEAxjQRZyGTD8sFEX2SxDhXeqi4r7Sihb0VTqGbY=
