@@ -1013,6 +1013,35 @@ func run(args []string) error {
 				archiveStudentIfBetter(f.checkpointDir, displacedTeacher, snapshotTaskOutcomeCounts(), environmentID, displacedGeneration, displacedReward, lineage.PlainCodec)
 			}
 		}
+
+		// See runRecurrentRounds's own identical block for the full
+		// reasoning: proactively retire and reconnect every bot's
+		// connection now that the round is fully done, to reclaim
+		// per-connection memory that accumulates over a long-lived
+		// session, skipped when a restart is already pending since that
+		// resets everything a cycle would and more.
+		if !restartReq.requested() {
+			for i, env := range envs {
+				re, ok := env.(*reconnectingEnvironment)
+				if !ok {
+					continue
+				}
+				if ctx.Err() != nil {
+					break
+				}
+				if err := re.cycleConnection(ctx); err != nil {
+					log.Printf("round %d: proactive connection cycle failed for one bot, continuing: %v", round, err)
+				}
+				if i < len(envs)-1 {
+					timer := time.NewTimer(roundBoundaryCycleStagger)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+					case <-timer.C:
+					}
+				}
+			}
+		}
 	}
 	if networkDead {
 		// A dead student must not be resumed or saved as the latest progress.
@@ -2131,6 +2160,41 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				log.Printf("round %d: archive cross-check promoted generation %d (reward %.3f, displacing generation %d which scored %.3f)",
 					round, rec.Generation, promotedReward, displacedGeneration, displacedReward)
 				archiveStudentIfBetter(f.checkpointDir, displacedTeacher, snapshotTaskOutcomeCounts(), environmentID, displacedGeneration, displacedReward, lineage.RecurrentCodec)
+			}
+		}
+
+		// Proactively retire and reconnect every bot's connection now that
+		// the round is fully done - see reconnectingEnvironment.cycleConnection's
+		// own doc comment for why (reclaiming per-connection memory that
+		// accumulates over a long-lived session) and why it's safe (a full
+		// relogin re-derives world state from the server, nothing is
+		// selectively "forgotten"). Skipped when a restart is already
+		// pending: the next OnEpoch firing is about to tear this whole
+		// process down anyway (restartReq.take(), elsewhere), which resets
+		// everything a cycle would and more - cycling every bot right
+		// before that would just be wasted reconnect churn. requested()
+		// deliberately doesn't consume the flag; only take() may do that,
+		// or the pending restart itself would never fire.
+		if !restartReq.requested() {
+			for i, env := range envs {
+				re, ok := env.(*reconnectingEnvironment)
+				if !ok {
+					continue
+				}
+				if ctx.Err() != nil {
+					break
+				}
+				if err := re.cycleConnection(ctx); err != nil {
+					log.Printf("round %d: proactive connection cycle failed for one bot, continuing: %v", round, err)
+				}
+				if i < len(envs)-1 {
+					timer := time.NewTimer(roundBoundaryCycleStagger)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+					case <-timer.C:
+					}
+				}
 			}
 		}
 	}

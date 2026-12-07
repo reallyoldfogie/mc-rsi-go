@@ -38,6 +38,19 @@ func (r *restartRequest) take() bool {
 	return r.pending.CompareAndSwap(true, false)
 }
 
+// requested is take's non-consuming counterpart: it reports whether a
+// restart is pending without clearing the flag, for a caller that only
+// needs to know whether one is coming soon - the round-boundary
+// proactive-reconnect hook in runRecurrentRounds, specifically, which
+// should skip cycling every bot's connection when the whole process is
+// about to restart anyway (a restart already resets everything a cycle
+// would, more thoroughly). The actual stop still only happens via take,
+// inside the next OnEpoch firing - this must never consume the flag
+// itself, or that firing would see it already cleared and never stop.
+func (r *restartRequest) requested() bool {
+	return r.pending.Load()
+}
+
 func (r *restartRequest) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)

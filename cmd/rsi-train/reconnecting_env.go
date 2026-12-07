@@ -80,6 +80,17 @@ const (
 	// bot and falling back to a full restart.
 	trainingReconnectAttempts = 5
 	trainingReconnectBackoff  = 2 * time.Second
+	// roundBoundaryCycleStagger spaces out cycleConnection calls across a
+	// round's bots, so reclaiming memory at a round boundary doesn't throw
+	// a burst of simultaneous relogins (handshake + full chunk resend) at
+	// an already memory-constrained MC server. Set to 75% of a single
+	// reconnect's own observed median duration - measured live,
+	// 2026-12-07, by pairing every "reconnecting..."/"reconnected on
+	// attempt" log line across this run's full history (386 samples):
+	// median 6s, p90 8s, mean 5.5s, one 35s outlier. 75% of the median
+	// (4.5s) comfortably outlasts the typical case without stretching a
+	// 12-bot cycle out by minutes chasing the rare slow tail.
+	roundBoundaryCycleStagger = 4500 * time.Millisecond
 	// trainingExitTrackerWindow is "close succession" for the >50%
 	// escalation check - long enough that a batch of near-simultaneous
 	// kicks (the MC server restarting, a host-sleep stall) are all
@@ -341,9 +352,27 @@ func (e *reconnectingEnvironment) recoverFromDisconnect(ctx context.Context) err
 		e.stop()
 		return fmt.Errorf("training agent %s: exit tracker escalated to a full restart", e.username)
 	}
-	if e.reconnectFn == nil {
+	if err := e.attemptReconnectAndSwap(ctx, "resuming without a full restart"); err != nil {
+		log.Printf("training agent %s: reconnect attempts exhausted - stopping the run for a full restart: %v", e.username, err)
 		e.stop()
-		return fmt.Errorf("training agent %s: no reconnect available, stopping the run", e.username)
+		return err
+	}
+	return nil
+}
+
+// attemptReconnectAndSwap tries up to trainingReconnectAttempts times
+// (with trainingReconnectBackoff between attempts) to get a fresh agent
+// via e.reconnectFn and swap it in for e.agent - the reconnect-and-swap
+// sequence shared by recoverFromDisconnect (an unplanned exit) and
+// cycleConnection (a deliberate, healthy retirement - see its own doc
+// comment for why that exists at all). reason only labels the log lines
+// so they read sensibly for either caller. Must be called with e.mu
+// already held. Deliberately does not touch e.tracker or call e.stop on
+// exhaustion - the two callers want different things to happen when
+// every attempt fails, so that decision is left to them.
+func (e *reconnectingEnvironment) attemptReconnectAndSwap(ctx context.Context, reason string) error {
+	if e.reconnectFn == nil {
+		return fmt.Errorf("training agent %s: no reconnect available", e.username)
 	}
 	var lastErr error
 	for attempt := 1; attempt <= trainingReconnectAttempts; attempt++ {
@@ -359,11 +388,11 @@ func (e *reconnectingEnvironment) recoverFromDisconnect(ctx context.Context) err
 				e.updateDashboardAgent(fresh.agent)
 			}
 			closeConnectedAgent(old)
-			log.Printf("training agent %s reconnected on attempt %d/%d - resuming without a full restart", e.username, attempt, trainingReconnectAttempts)
+			log.Printf("training agent %s reconnected on attempt %d/%d (%s)", e.username, attempt, trainingReconnectAttempts, reason)
 			return nil
 		}
 		lastErr = err
-		log.Printf("training agent %s reconnect attempt %d/%d failed: %v", e.username, attempt, trainingReconnectAttempts, err)
+		log.Printf("training agent %s reconnect attempt %d/%d failed (%s): %v", e.username, attempt, trainingReconnectAttempts, reason, err)
 		if attempt < trainingReconnectAttempts {
 			timer := time.NewTimer(trainingReconnectBackoff)
 			select {
@@ -374,7 +403,45 @@ func (e *reconnectingEnvironment) recoverFromDisconnect(ctx context.Context) err
 			}
 		}
 	}
-	log.Printf("training agent %s: reconnect attempts exhausted (%v) - stopping the run for a full restart", e.username, lastErr)
-	e.stop()
-	return fmt.Errorf("training agent %s: reconnect attempts exhausted: %w", e.username, lastErr)
+	return fmt.Errorf("training agent %s: reconnect attempts exhausted (%s): %w", e.username, reason, lastErr)
+}
+
+// cycleConnection proactively retires this bot's current, still-healthy
+// connection and replaces it with a fresh one. Called at a round
+// boundary (see runRecurrentRounds) specifically to reclaim
+// per-connection memory that accumulates over a long-lived session -
+// mc-agent's world.Manager block-override map chief among it (see
+// mc-agent's own history, 2026-12-07 heap-snapshot analysis). A full
+// relogin re-derives this bot's whole world view from the server's own
+// current state instead of trying to selectively decide which
+// accumulated state is "stale" - the correctness-risk-free alternative
+// to a TTL-based eviction inside world.Manager itself, which would have
+// risked discarding block overrides that were still accurate simply
+// because nothing had touched them in a while (a real problem for any
+// long-running non-training use of mc-agent, not just this one).
+//
+// Deliberately does not call e.tracker.reportExit, unlike
+// recoverFromDisconnect: every bot gets cycled at (close to) the same
+// round boundary, which is exactly the "more than half of all agents
+// exited in close succession" signature agentExitTracker exists to
+// escalate to a full restart - reporting these as exits would trip that
+// escalation on essentially every round. This isn't an exit; the agent
+// being retired is still alive and well right up until this swaps it
+// out.
+//
+// On failure, logs and returns the error rather than stopping the run -
+// a proactive cleanup that can't complete right now (e.g. the MC server
+// is briefly unreachable) should leave the existing, still-working
+// connection in place and simply try again at the next round boundary,
+// not take training down.
+func (e *reconnectingEnvironment) cycleConnection(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	announceReconnecting(e.username)
+	defer restoreTaskLabelAfterReconnect(e.registry, e.index, e.username)
+	if err := e.attemptReconnectAndSwap(ctx, "proactive round-boundary cycle"); err != nil {
+		log.Printf("training agent %s: proactive round-boundary reconnect failed, keeping existing connection: %v", e.username, err)
+		return err
+	}
+	return nil
 }
