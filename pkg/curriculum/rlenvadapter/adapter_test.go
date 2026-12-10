@@ -428,12 +428,64 @@ func TestCraftTaskToOverrideEnablesOnlyCraft(t *testing.T) {
 }
 
 func TestAvoidTaskToOverrideEnablesOnlyAvoid(t *testing.T) {
-	o := avoidTask{mobType: "minecraft:warden"}.ToOverride()
+	o := avoidTask{mobType: "minecraft:warden", surviveSteps: 500}.ToOverride()
 
 	assert.True(t, o.GoToTargetDisabled)
 	assert.Equal(t, "minecraft:warden", o.AvoidTargetMobType)
+	assert.Equal(t, 500, o.AvoidSurviveSteps)
 	assert.Empty(t, o.MineTargetBlock)
 	assert.Empty(t, o.CombatTargetMobType)
+}
+
+// TestAvoidTaskToOverrideComposedModeIsAGotoThenAvoidComposite mirrors
+// TestMineFarTaskToOverrideIsAGotoThenMineComposite just below: the
+// arrival-gated mode is a goto composite, so AvoidSurviveSteps (that
+// mode's own, unrelated success condition) must not leak through even if
+// a caller left it set on the struct.
+func TestAvoidTaskToOverrideComposedModeIsAGotoThenAvoidComposite(t *testing.T) {
+	o := avoidTask{mobType: "minecraft:warden", composed: true, offset: [3]float64{24, 0, 0}, surviveSteps: 500}.ToOverride()
+
+	assert.False(t, o.GoToTargetDisabled)
+	assert.Equal(t, [3]float64{24, 0, 0}, o.TargetOffset)
+	assert.Equal(t, "minecraft:warden", o.AvoidTargetMobType)
+	assert.Zero(t, o.AvoidSurviveSteps, "pure-survival's own success condition must not leak into composed mode")
+}
+
+func TestAvoidFactoryComposesWithGotoOnlyWhenArriveAtGoalIsSet(t *testing.T) {
+	pool := curriculum.Pool{
+		AvoidMobTypes: []string{"minecraft:warden"},
+		TargetOffsets: [][3]float64{{10, 0, 0}, {-10, 0, 0}},
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	for range 20 {
+		task := avoidFactory{}.Draw(pool, rng).(avoidTask)
+		assert.False(t, task.composed, "AvoidArriveAtGoal is false - every draw must stay pure-survival even though TargetOffsets is populated")
+	}
+
+	pool.AvoidArriveAtGoal = true
+	sawComposed := false
+	for range 20 {
+		task := avoidFactory{}.Draw(pool, rng).(avoidTask)
+		if task.composed {
+			sawComposed = true
+			assert.Contains(t, pool.TargetOffsets, task.offset)
+		}
+	}
+	assert.True(t, sawComposed, "AvoidArriveAtGoal true with TargetOffsets populated must compose")
+}
+
+func TestAvoidFactoryFallsBackToPureSurvivalWithoutTargetOffsets(t *testing.T) {
+	pool := curriculum.Pool{
+		AvoidMobTypes:     []string{"minecraft:warden"},
+		AvoidArriveAtGoal: true,
+		AvoidSurviveSteps: 300,
+	}
+	rng := rand.New(rand.NewPCG(3, 4))
+
+	task := avoidFactory{}.Draw(pool, rng).(avoidTask)
+	assert.False(t, task.composed, "AvoidArriveAtGoal is meaningless without any TargetOffsets to draw from")
+	assert.Equal(t, 300, task.surviveSteps)
 }
 
 func TestMineFarTaskToOverrideIsAGotoThenMineComposite(t *testing.T) {

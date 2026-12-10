@@ -608,21 +608,43 @@ func (combatFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
 // avoidTask poses surviving while a designated hostile mob type stays
 // outside its own danger geometry (docs/plans/
 // 27-stealth-avoidance-task-kind.md, local and untracked) — the inverse of
-// combatTask: GoToTargetDisabled is always true (pure-survival mode; no
-// arrival-gated composition with a goto offset yet — see that plan's
-// "Sketch of the new pieces" for the still-open design on combining the
-// two). Success is surviving the episode step budget without taking
-// damage from mobType; failure is a health-delta hit while that mob is
-// the nearest tracked danger — both judged entirely inside mc-agent's
-// rlenv.Environment.Step, nothing this struct needs to compute itself.
-type avoidTask struct{ mobType string }
+// combatTask. One Kind ("avoid"), two success modes selected by
+// pool.AvoidArriveAtGoal, exactly as that plan's "Resolved design" calls
+// for — not two separate task Kinds the way mineFar/craftFar are their own
+// kinds alongside plain mine/craft. AvoidArriveAtGoal true (and
+// pool.TargetOffsets non-empty) composes with the same ambient offsets
+// pool gotoTask itself draws from (no dedicated "avoid far" offsets field,
+// deliberately — this is an opt-in flag, not implicit composition just
+// because some other kind happens to populate TargetOffsets too, which is
+// true of nearly every real pool): GoToTargetDisabled false, offset set —
+// success is reaching it while the no-damage invariant has held, same as
+// a plain goto's own arrival check. Otherwise: GoToTargetDisabled true,
+// surviveSteps set — success is surviving surviveSteps steps without
+// damage, earning mc-agent's avoidSurvivalBonus. Either way, failure is a
+// health-delta hit while mobType is the nearest tracked danger — all
+// three judged entirely inside mc-agent's rlenv.Environment.Step, nothing
+// this struct needs to compute itself.
+type avoidTask struct {
+	mobType      string
+	composed     bool
+	offset       [3]float64
+	surviveSteps int
+}
 
 func (t avoidTask) Name() string            { return "avoid" }
 func (t avoidTask) GoalDescription() string { return "avoid " + shortName(t.mobType) }
 func (t avoidTask) ToOverride() rlenv.TaskOverride {
+	if t.composed {
+		return rlenv.TaskOverride{
+			GoToTargetDisabled: false,
+			TargetOffset:       t.offset,
+			AvoidTargetMobType: t.mobType,
+		}
+	}
 	return rlenv.TaskOverride{
 		GoToTargetDisabled: true,
 		AvoidTargetMobType: t.mobType,
+		AvoidSurviveSteps:  t.surviveSteps,
 	}
 }
 
@@ -632,7 +654,15 @@ func (avoidFactory) Kind() string { return "avoid" }
 
 func (avoidFactory) Available(pool curriculum.Pool) bool { return len(pool.AvoidMobTypes) > 0 }
 func (avoidFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
-	return avoidTask{mobType: pool.AvoidMobTypes[rng.IntN(len(pool.AvoidMobTypes))]}
+	mobType := pool.AvoidMobTypes[rng.IntN(len(pool.AvoidMobTypes))]
+	if pool.AvoidArriveAtGoal && len(pool.TargetOffsets) > 0 {
+		return avoidTask{
+			mobType:  mobType,
+			composed: true,
+			offset:   pool.TargetOffsets[rng.IntN(len(pool.TargetOffsets))],
+		}
+	}
+	return avoidTask{mobType: mobType, surviveSteps: pool.AvoidSurviveSteps}
 }
 
 // creeperGunpowderTask poses the hardcoded creeper-for-gunpowder encounter.

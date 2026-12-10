@@ -88,7 +88,9 @@ type curriculumPoolJSON struct {
 
 	// AvoidMobTypes poses the stealth/avoidance kind — see
 	// curriculum.Pool.AvoidMobTypes's own doc comment.
-	AvoidMobTypes []string `json:"avoid_mob_types"`
+	AvoidMobTypes     []string `json:"avoid_mob_types"`
+	AvoidArriveAtGoal bool     `json:"avoid_arrive_at_goal"`
+	AvoidSurviveSteps int      `json:"avoid_survive_steps"`
 
 	// TaskWeights reweights Select among available kinds — see
 	// curriculum.Pool.TaskWeights. Keys are task kind names ("goto",
@@ -169,7 +171,9 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 
 		FollowTargetPlayerNames: cfg.FollowTargetPlayerNames,
 
-		AvoidMobTypes: cfg.AvoidMobTypes,
+		AvoidMobTypes:     cfg.AvoidMobTypes,
+		AvoidArriveAtGoal: cfg.AvoidArriveAtGoal,
+		AvoidSurviveSteps: cfg.AvoidSurviveSteps,
 
 		TaskWeights: cfg.TaskWeights,
 	}, nil

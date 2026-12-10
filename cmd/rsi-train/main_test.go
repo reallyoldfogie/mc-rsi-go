@@ -862,11 +862,15 @@ func TestLoadCurriculumPoolReadsTheAvoidKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "curriculum.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{
 		"target_offsets": [[5,0,0]],
-		"avoid_mob_types": ["minecraft:warden"]
+		"avoid_mob_types": ["minecraft:warden"],
+		"avoid_arrive_at_goal": true,
+		"avoid_survive_steps": 300
 	}`), 0o600))
 	pool, err := loadCurriculumPool(path)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"minecraft:warden"}, pool.AvoidMobTypes)
+	assert.True(t, pool.AvoidArriveAtGoal)
+	assert.Equal(t, 300, pool.AvoidSurviveSteps)
 }
 
 func TestActionNamesIncludePlace(t *testing.T) {

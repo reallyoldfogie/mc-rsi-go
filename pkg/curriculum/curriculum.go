@@ -274,6 +274,29 @@ type Pool struct {
 	// episode — see that plan's "Resolved design" section.
 	AvoidMobTypes []string
 
+	// AvoidArriveAtGoal, if true, composes an avoid episode with a goto
+	// target sampled from the same TargetOffsets pool gotoTask itself
+	// draws from (rlenv.Config.TargetOffset, GoToTargetDisabled: false) —
+	// the "arrival-gated" success mode from that plan's "Resolved
+	// design": success is reaching the goal while the no-damage invariant
+	// has held, instead of surviving AvoidSurviveSteps. Default false
+	// (pure-survival mode) deliberately: TargetOffsets is populated in
+	// nearly every real pool for the plain "goto" kind, so composing
+	// automatically whenever it's non-empty would silently take away
+	// pure-survival avoid episodes the moment any goto target existed
+	// anywhere in the pool. Ignored (falls back to pure-survival) if
+	// TargetOffsets is empty despite this being true.
+	AvoidArriveAtGoal bool
+
+	// AvoidSurviveSteps poses the pure-survival mode's own step budget
+	// (rlenv.Config.AvoidSurviveSteps) — ignored when AvoidArriveAtGoal
+	// composes with a goto target instead, since that mode's success is
+	// arrival, not a step count. <= 0 (the default) disables the
+	// pure-survival success check entirely: the episode then only ends
+	// via avoid_failure or whatever else ends it, same as before this
+	// field existed.
+	AvoidSurviveSteps int
+
 	// TaskWeights optionally reweights how often Select draws each task
 	// kind (keys are the kind names Task.Name returns: "goto", "mine",
 	// "combat", "chain_gather", …). A missing key defaults to 1 — so a
