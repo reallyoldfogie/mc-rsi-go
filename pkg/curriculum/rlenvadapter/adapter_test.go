@@ -427,6 +427,15 @@ func TestCraftTaskToOverrideEnablesOnlyCraft(t *testing.T) {
 	assert.Equal(t, "minecraft:stick", o.CraftTargetItem)
 }
 
+func TestAvoidTaskToOverrideEnablesOnlyAvoid(t *testing.T) {
+	o := avoidTask{mobType: "minecraft:warden"}.ToOverride()
+
+	assert.True(t, o.GoToTargetDisabled)
+	assert.Equal(t, "minecraft:warden", o.AvoidTargetMobType)
+	assert.Empty(t, o.MineTargetBlock)
+	assert.Empty(t, o.CombatTargetMobType)
+}
+
 func TestMineFarTaskToOverrideIsAGotoThenMineComposite(t *testing.T) {
 	o := mineFarTask{offset: [3]float64{24, 0, 0}, block: "minecraft:sand", searchRadius: 6}.ToOverride()
 
@@ -491,6 +500,7 @@ func expansionPool() curriculum.Pool {
 		MaceSmashTargetMobTypes:   []string{"minecraft:skeleton"},
 		MaceSmashRadius:           16,
 		FollowTargetPlayerNames:   []string{"companion"},
+		AvoidMobTypes:             []string{"minecraft:warden"},
 		SleepSearchRadius:         10,
 		PortalSearchRadius:        16,
 		LightPortalSearchRadius:   12,
@@ -507,7 +517,7 @@ func TestSelectProducesExpansionKindsOverManySamples(t *testing.T) {
 	}
 	for _, name := range []string{
 		"goto", "equip", "pickup", "pickup_any", "place", "fly", "ride",
-		"combat", "creeper_gunpowder", "spear_charge", "mace_smash", "follow",
+		"combat", "avoid", "creeper_gunpowder", "spear_charge", "mace_smash", "follow",
 	} {
 		assert.True(t, seen[name], "%s must be reachable", name)
 	}
@@ -523,6 +533,7 @@ func TestExpansionTaskOverridesPoseTheirActions(t *testing.T) {
 	assert.Equal(t, "minecraft:zombie", spearChargeTask{mobType: "minecraft:zombie", radius: 16}.ToOverride().SpearChargeTargetMobType)
 	assert.Equal(t, "minecraft:skeleton", maceSmashTask{mobType: "minecraft:skeleton", radius: 16}.ToOverride().MaceSmashTargetMobType)
 	assert.Equal(t, "companion", followTask{playerName: "companion"}.ToOverride().FollowTargetPlayerName)
+	assert.Equal(t, "minecraft:warden", avoidTask{mobType: "minecraft:warden"}.ToOverride().AvoidTargetMobType)
 	assert.True(t, gotoTask{offset: [3]float64{5, 0, 0}, arriveSneaking: true}.ToOverride().ArriveSneaking)
 }
 

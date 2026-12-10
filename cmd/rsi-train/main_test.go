@@ -854,6 +854,21 @@ func TestLoadCurriculumPoolReadsTheBuriedMiningKeys(t *testing.T) {
 	assert.Equal(t, []string{"minecraft:coal_ore"}, pool.ChainMineTargetBlocks)
 }
 
+// TestLoadCurriculumPoolReadsTheAvoidKey mirrors
+// TestLoadCurriculumPoolReadsTheBuriedMiningKeys's own caught-gap pattern:
+// a Pool field is useless from an operator-supplied -curriculum-config file
+// unless this command's on-disk JSON shape also carries it.
+func TestLoadCurriculumPoolReadsTheAvoidKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "curriculum.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"target_offsets": [[5,0,0]],
+		"avoid_mob_types": ["minecraft:warden"]
+	}`), 0o600))
+	pool, err := loadCurriculumPool(path)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"minecraft:warden"}, pool.AvoidMobTypes)
+}
+
 func TestActionNamesIncludePlace(t *testing.T) {
 	assert.Equal(t, "place", actionName(rlenv.ActionPlace))
 }

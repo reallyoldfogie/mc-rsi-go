@@ -86,6 +86,10 @@ type curriculumPoolJSON struct {
 	// with the sampled name already in the session — see curriculum.Pool.
 	FollowTargetPlayerNames []string `json:"follow_target_player_names"`
 
+	// AvoidMobTypes poses the stealth/avoidance kind — see
+	// curriculum.Pool.AvoidMobTypes's own doc comment.
+	AvoidMobTypes []string `json:"avoid_mob_types"`
+
 	// TaskWeights reweights Select among available kinds — see
 	// curriculum.Pool.TaskWeights. Keys are task kind names ("goto",
 	// "combat", "chain_mine", …). Missing keys default to 1.
@@ -164,6 +168,8 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 		MaceSmashRadius:         cfg.MaceSmashRadius,
 
 		FollowTargetPlayerNames: cfg.FollowTargetPlayerNames,
+
+		AvoidMobTypes: cfg.AvoidMobTypes,
 
 		TaskWeights: cfg.TaskWeights,
 	}, nil

@@ -81,6 +81,7 @@ var allFactories = []TaskFactory{
 	flyFactory{},
 	rideFactory{},
 	combatFactory{},
+	avoidFactory{},
 	creeperGunpowderFactory{},
 	spearChargeFactory{},
 	maceSmashFactory{},
@@ -602,6 +603,36 @@ func (combatFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
 		includePlayers: pool.CombatIncludePlayers,
 		includeNeutral: pool.CombatIncludeNeutral,
 	}
+}
+
+// avoidTask poses surviving while a designated hostile mob type stays
+// outside its own danger geometry (docs/plans/
+// 27-stealth-avoidance-task-kind.md, local and untracked) — the inverse of
+// combatTask: GoToTargetDisabled is always true (pure-survival mode; no
+// arrival-gated composition with a goto offset yet — see that plan's
+// "Sketch of the new pieces" for the still-open design on combining the
+// two). Success is surviving the episode step budget without taking
+// damage from mobType; failure is a health-delta hit while that mob is
+// the nearest tracked danger — both judged entirely inside mc-agent's
+// rlenv.Environment.Step, nothing this struct needs to compute itself.
+type avoidTask struct{ mobType string }
+
+func (t avoidTask) Name() string            { return "avoid" }
+func (t avoidTask) GoalDescription() string { return "avoid " + shortName(t.mobType) }
+func (t avoidTask) ToOverride() rlenv.TaskOverride {
+	return rlenv.TaskOverride{
+		GoToTargetDisabled: true,
+		AvoidTargetMobType: t.mobType,
+	}
+}
+
+type avoidFactory struct{}
+
+func (avoidFactory) Kind() string { return "avoid" }
+
+func (avoidFactory) Available(pool curriculum.Pool) bool { return len(pool.AvoidMobTypes) > 0 }
+func (avoidFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
+	return avoidTask{mobType: pool.AvoidMobTypes[rng.IntN(len(pool.AvoidMobTypes))]}
 }
 
 // creeperGunpowderTask poses the hardcoded creeper-for-gunpowder encounter.

@@ -263,6 +263,17 @@ type Pool struct {
 	// session — see rlenv.Config.FollowTargetPlayerName's own doc comment.
 	FollowTargetPlayerNames []string
 
+	// AvoidMobTypes poses the stealth/avoidance kind (docs/plans/
+	// 27-stealth-avoidance-task-kind.md, local to mc-rsi-trainer and
+	// untracked), driving rlenv.Config.AvoidTargetMobType. Empty disables
+	// the type. Unlike CombatTargetMobTypes, there is no accompanying
+	// radius field here: the search radius defers to rlenv's own default,
+	// and the danger geometry (safe radius, whether cover helps) is an
+	// intrinsic per-mob-type property looked up in mc-agent's own
+	// avoidProfiles table, not something this pool configures per
+	// episode — see that plan's "Resolved design" section.
+	AvoidMobTypes []string
+
 	// TaskWeights optionally reweights how often Select draws each task
 	// kind (keys are the kind names Task.Name returns: "goto", "mine",
 	// "combat", "chain_gather", …). A missing key defaults to 1 — so a
