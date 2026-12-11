@@ -2844,6 +2844,9 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 		if err := seedTemplateOres(ctx, base.RCON.Address, base.RCON.Password, version, *seedConfig.cloneAreaFrom, seedConfig.cloneAreaRadius, seedConfig.oreBlocks, seedConfig.oreCount, seedConfig.oreMinDepth, seedConfig.oreMaxDepth, seedConfig.veinSizeMin, seedConfig.veinSizeMax, seedConfig.veinDiscardOnAirChance); err != nil {
 			return nil, [3]float64{}, fmt.Errorf("seeding clone-area-from template ore: %w", err)
 		}
+		if err := seedTrialChamberStructures(ctx, base.RCON.Address, base.RCON.Password, version, *seedConfig.cloneAreaFrom, curriculumPool); err != nil {
+			return nil, [3]float64{}, fmt.Errorf("seeding clone-area-from template trial-chamber structures: %w", err)
+		}
 	}
 	return connectEnvironmentRange(ctx, base, 0, n, n, autoResetOrigin, sharedServer, separationChunks, curriculumPool, trainingDataDir, limits, nil)
 }
