@@ -1,0 +1,37 @@
+{
+  "_comment": "Cooperative multi-agent Trial Chamber training example (docs/plans/28-trial-chamber-readiness.md gap 4, local/untracked). 2 bots sharing one real trial_spawner+vault instance seeded by cmd/rsi-train/trial_chamber_seed.go (gap 6) into the same -clone-area-from template production's solo curriculum already uses (0,-61,5000 - docs/plans/14-buried-block-mining-and-memory-map.md). destination_center is placed far along Z (20000) rather than near any solo working area's own X-offset spread, so this chamber's shared destination never collides with -parallel-envs growth there. Run with: go run ./cmd/rsi-trial-coop-train -config configs/trial-coop-example.json -metrics-addr :9402",
+  "run_id": "trial-coop-smoke",
+  "checkpoint_root": "./runs/trial-coop-smoke",
+  "training": {
+    "checkpoint_interval": "5m"
+  },
+  "server": {
+    "world": {
+      "kind": "existing",
+      "mc_agent_config": "./mc-agent-config.json"
+    }
+  },
+  "chamber": {
+    "id": "chamber-1",
+    "clone_area_from": "0,-61,5000",
+    "clone_area_radius": 16,
+    "clone_area_height": 4,
+    "clone_area_depth": 3,
+    "destination_center": "0,-61,20000",
+    "task_kind": "trial_spawner_clear",
+    "trial_spawner_mob_type": "minecraft:zombie",
+    "search_radius": 16,
+    "participants": [
+      {
+        "id": "bot1",
+        "hidden_layers": 2,
+        "hidden_size": 128
+      },
+      {
+        "id": "bot2",
+        "hidden_layers": 2,
+        "hidden_size": 128
+      }
+    ]
+  }
+}
