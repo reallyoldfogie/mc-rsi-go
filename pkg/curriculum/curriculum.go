@@ -297,6 +297,30 @@ type Pool struct {
 	// field existed.
 	AvoidSurviveSteps int
 
+	// UnlockVaultRadius poses the unlock_vault kind (docs/plans/
+	// 28-trial-chamber-readiness.md, local to mc-rsi-trainer and untracked,
+	// gap 3), driving rlenv.Config.UnlockVaultSearchRadius. <= 0 (the
+	// default) disables the type. Unlike CombatTargetMobTypes, there is no
+	// mob-type list here: a vault has no danger-geometry or opponent
+	// choice to sample, only the one block to find and use a trial key
+	// on, so a single radius already fully poses the episode — the same
+	// reasoning PortalSearchRadius's own single-field shape in mc-agent's
+	// own Config gives.
+	UnlockVaultRadius int
+
+	// TrialSpawnerMobTypes/TrialSpawnerRadius pose the trial_spawner_clear
+	// kind (docs/plans/28-trial-chamber-readiness.md, local to
+	// mc-rsi-trainer and untracked, gap 1), driving rlenv.Config.
+	// CombatTargetMobType (reused as-is — see that plan's own "Resolved
+	// design": clearing a trial spawner's waves is an ordinary combat
+	// loop against whatever single mob type the synthetic spawner is
+	// configured with, re-targeted every refresh, not a new targeting
+	// primitive) and rlenv.Config.TrialSpawnerSearchRadius (the read-only
+	// trial_spawner_state tracking that judges success). Empty types or
+	// radius <= 0 disables the type.
+	TrialSpawnerMobTypes []string
+	TrialSpawnerRadius   int
+
 	// TaskWeights optionally reweights how often Select draws each task
 	// kind (keys are the kind names Task.Name returns: "goto", "mine",
 	// "combat", "chain_gather", …). A missing key defaults to 1 — so a

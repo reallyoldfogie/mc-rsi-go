@@ -86,6 +86,8 @@ var allFactories = []TaskFactory{
 	spearChargeFactory{},
 	maceSmashFactory{},
 	followFactory{},
+	unlockVaultFactory{},
+	trialSpawnerClearFactory{},
 }
 
 func shortName(id string) string { return strings.TrimPrefix(id, "minecraft:") }
@@ -770,6 +772,73 @@ func (followFactory) Available(pool curriculum.Pool) bool {
 }
 func (followFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
 	return followTask{playerName: pool.FollowTargetPlayerNames[rng.IntN(len(pool.FollowTargetPlayerNames))]}
+}
+
+// unlockVaultTask poses finding a vault and using a trial key on it
+// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer and
+// untracked, gap 3). No mob type or other sampled parameter — see Pool.
+// UnlockVaultRadius's own doc comment for why a single radius already
+// fully poses the episode.
+type unlockVaultTask struct{ radius int }
+
+func (t unlockVaultTask) Name() string            { return "unlock_vault" }
+func (t unlockVaultTask) GoalDescription() string { return "unlock vault" }
+func (t unlockVaultTask) ToOverride() rlenv.TaskOverride {
+	return rlenv.TaskOverride{
+		GoToTargetDisabled:      true,
+		UnlockVaultSearchRadius: t.radius,
+	}
+}
+
+type unlockVaultFactory struct{}
+
+func (unlockVaultFactory) Kind() string { return "unlock_vault" }
+
+func (unlockVaultFactory) Available(pool curriculum.Pool) bool {
+	return pool.UnlockVaultRadius > 0
+}
+func (unlockVaultFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
+	return unlockVaultTask{radius: pool.UnlockVaultRadius}
+}
+
+// trialSpawnerClearTask poses clearing a trial spawner's waves (docs/plans/
+// 28-trial-chamber-readiness.md, local to mc-rsi-trainer and untracked,
+// gap 1) — an ordinary combatTask against whatever single mobType the
+// synthetic spawner is configured to produce (see Pool.TrialSpawnerMobTypes'
+// own doc comment: this reuses rlenv.Config.CombatTargetMobType/
+// ActionCombat completely unmodified), with TrialSpawnerSearchRadius
+// layered on top so Environment also tracks the spawner's own
+// trial_spawner_state and judges success once it reaches "cooldown"
+// instead of a plain combatTask's "mob died" check.
+type trialSpawnerClearTask struct {
+	mobType string
+	radius  int
+}
+
+func (t trialSpawnerClearTask) Name() string { return "trial_spawner_clear" }
+func (t trialSpawnerClearTask) GoalDescription() string {
+	return "clear trial spawner (" + shortName(t.mobType) + ")"
+}
+func (t trialSpawnerClearTask) ToOverride() rlenv.TaskOverride {
+	return rlenv.TaskOverride{
+		GoToTargetDisabled:       true,
+		CombatTargetMobType:      t.mobType,
+		TrialSpawnerSearchRadius: t.radius,
+	}
+}
+
+type trialSpawnerClearFactory struct{}
+
+func (trialSpawnerClearFactory) Kind() string { return "trial_spawner_clear" }
+
+func (trialSpawnerClearFactory) Available(pool curriculum.Pool) bool {
+	return len(pool.TrialSpawnerMobTypes) > 0 && pool.TrialSpawnerRadius > 0
+}
+func (trialSpawnerClearFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
+	return trialSpawnerClearTask{
+		mobType: pool.TrialSpawnerMobTypes[rng.IntN(len(pool.TrialSpawnerMobTypes))],
+		radius:  pool.TrialSpawnerRadius,
+	}
 }
 
 // errEmptyPool is ValidatePool's error when pool has nothing to draw.

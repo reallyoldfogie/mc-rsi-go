@@ -557,6 +557,9 @@ func expansionPool() curriculum.Pool {
 		PortalSearchRadius:        16,
 		LightPortalSearchRadius:   12,
 		ArriveSneaking:            true,
+		UnlockVaultRadius:         16,
+		TrialSpawnerMobTypes:      []string{"minecraft:zombie"},
+		TrialSpawnerRadius:        16,
 	}
 }
 
@@ -570,6 +573,7 @@ func TestSelectProducesExpansionKindsOverManySamples(t *testing.T) {
 	for _, name := range []string{
 		"goto", "equip", "pickup", "pickup_any", "place", "fly", "ride",
 		"combat", "avoid", "creeper_gunpowder", "spear_charge", "mace_smash", "follow",
+		"unlock_vault", "trial_spawner_clear",
 	} {
 		assert.True(t, seen[name], "%s must be reachable", name)
 	}

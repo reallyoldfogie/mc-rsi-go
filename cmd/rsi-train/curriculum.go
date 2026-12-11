@@ -92,6 +92,15 @@ type curriculumPoolJSON struct {
 	AvoidArriveAtGoal bool     `json:"avoid_arrive_at_goal"`
 	AvoidSurviveSteps int      `json:"avoid_survive_steps"`
 
+	// UnlockVaultRadius poses the unlock_vault kind — see
+	// curriculum.Pool.UnlockVaultRadius's own doc comment.
+	UnlockVaultRadius int `json:"unlock_vault_radius"`
+
+	// TrialSpawnerMobTypes/TrialSpawnerRadius pose the trial_spawner_clear
+	// kind — see curriculum.Pool.TrialSpawnerMobTypes's own doc comment.
+	TrialSpawnerMobTypes []string `json:"trial_spawner_mob_types"`
+	TrialSpawnerRadius   int      `json:"trial_spawner_radius"`
+
 	// TaskWeights reweights Select among available kinds — see
 	// curriculum.Pool.TaskWeights. Keys are task kind names ("goto",
 	// "combat", "chain_mine", …). Missing keys default to 1.
@@ -174,6 +183,11 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 		AvoidMobTypes:     cfg.AvoidMobTypes,
 		AvoidArriveAtGoal: cfg.AvoidArriveAtGoal,
 		AvoidSurviveSteps: cfg.AvoidSurviveSteps,
+
+		UnlockVaultRadius: cfg.UnlockVaultRadius,
+
+		TrialSpawnerMobTypes: cfg.TrialSpawnerMobTypes,
+		TrialSpawnerRadius:   cfg.TrialSpawnerRadius,
 
 		TaskWeights: cfg.TaskWeights,
 	}, nil
