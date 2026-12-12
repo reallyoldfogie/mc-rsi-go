@@ -109,6 +109,18 @@ type templateSeedConfig struct {
 	veinSizeMin            int
 	veinSizeMax            int
 	veinDiscardOnAirChance float64
+
+	// trialChamberRealCenter etc. are -trial-chamber-real-center's own
+	// resolved flags (trial_chamber_real.go, docs/plans/
+	// 28-trial-chamber-readiness.md gap 6) - nil center when unset,
+	// mutually exclusive with cloneAreaFrom (validateFlags already
+	// refuses both set together).
+	trialChamberRealCenter       *[3]float64
+	trialChamberRealCacheFile    string
+	trialChamberRealSearchRadius int
+	trialChamberRealSearchStep   int
+	trialChamberRealMinY         int
+	trialChamberRealMaxY         int
 }
 
 // templateSeedConfig resolves f's -clone-area-from/-clone-area-radius and
@@ -132,6 +144,15 @@ func (f flags) templateSeedConfig(curriculumPool *curriculum.Pool) templateSeedC
 		veinSizeMin:            veinSizeMin,
 		veinSizeMax:            veinSizeMax,
 		veinDiscardOnAirChance: f.seedTemplateOreVeinDiscardOnAirChance,
+	}
+	if f.trialChamberRealCenter != "" {
+		center := f.trialChamberRealCenterParsed
+		cfg.trialChamberRealCenter = &center
+		cfg.trialChamberRealCacheFile = f.trialChamberRealCacheFile
+		cfg.trialChamberRealSearchRadius = f.trialChamberRealSearchRadius
+		cfg.trialChamberRealSearchStep = f.trialChamberRealSearchStep
+		cfg.trialChamberRealMinY = f.trialChamberRealMinY
+		cfg.trialChamberRealMaxY = f.trialChamberRealMaxY
 	}
 	if f.cloneAreaFrom == "" {
 		cfg.oreCount = f.seedTemplateOreCount
