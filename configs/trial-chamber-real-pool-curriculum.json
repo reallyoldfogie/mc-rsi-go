@@ -1,0 +1,69 @@
+{
+  "_comment": "Curriculum for the real, /place-structure-generated Trial Chamber pool (docs/plans/28-trial-chamber-readiness.md gap 6's multi-chamber pass, local/untracked) - the companion -curriculum-config for configs/trial-chamber-real-pool-example.json's -run-config. Deliberately NOT configs/curriculum-full.json: that file's mine_buried/chain_mine entries need -clone-area-from, which is mutually exclusive with -trial-chamber-real-pool-size at the flag level (cmd/rsi-train/main.go's own validation - cloneArea's per-episode /clone and this pool's per-episode ResetOrigin override would fight over the same ground). So this curriculum keeps only clone-independent fillers (goto/mine/craft - mine targets ordinary surface blocks already present in the world, not seeded ore) alongside the three real-structure task kinds, with every clone-dependent kind pinned to 0 so it can never silently reactivate (same belt-and-suspenders convention run-flags.json's own _comment_task_weights_exhaustive uses - kindWeight() defaults an absent key to 1.0, not 0).",
+  "_comment_trial_spawner_mob_types": "A nonempty placeholder, required for trialSpawnerClearFactory/trialSpawnerClearOminousFactory's own Available() check (pkg/curriculum/rlenvadapter/adapter.go) - the actual value drawn here is overridden every episode by applyChamberAssignment (cmd/rsi-train/trial_chamber_pool.go) to whichever mob type that episode's assigned real chamber actually discovered, so this list's own contents don't matter beyond being non-empty.",
+  "trial_spawner_mob_types": [
+    "minecraft:zombie"
+  ],
+  "trial_spawner_radius": 16,
+  "unlock_vault_radius": 16,
+  "_comment_trial_omen_seconds": "Feeds trial_spawner_clear_ominous's own DefaultEpisodeSeeder branch (SeedTrialOmenSeconds) - see docs/plans/28-trial-chamber-readiness.md's \"Status effects for ominous variants\" section for how this was verified live.",
+  "trial_omen_seconds": 120,
+  "target_offsets": [
+    [5, 0, 0],
+    [-5, 0, 0],
+    [0, 0, 5],
+    [0, 0, -5],
+    [4, 0, 4],
+    [-4, 0, 4],
+    [4, 0, -4],
+    [-4, 0, -4],
+    [8, 0, 0],
+    [0, 0, 8]
+  ],
+  "mine_target_blocks": [
+    "minecraft:dirt",
+    "minecraft:sand",
+    "minecraft:gravel",
+    "minecraft:grass_block",
+    "minecraft:coarse_dirt",
+    "minecraft:clay"
+  ],
+  "mine_search_radius": 16,
+  "craft_target_items": [
+    "minecraft:stick",
+    "minecraft:crafting_table",
+    "minecraft:torch",
+    "minecraft:oak_planks",
+    "minecraft:chest",
+    "minecraft:bowl"
+  ],
+  "_comment_task_weights": "trial_spawner_clear/_ominous/unlock_vault weighted well above the goto/mine/craft fillers, since this curriculum's whole purpose is training against the real pool; every clone-dependent or otherwise-unconfigured kind pinned to 0 explicitly.",
+  "task_weights": {
+    "goto": 1,
+    "mine": 1,
+    "craft": 1,
+    "mine_buried": 0,
+    "mine_far": 0,
+    "craft_far": 0,
+    "chain_gather": 0,
+    "chain_table": 0,
+    "chain_place": 0,
+    "chain_use": 0,
+    "chain_mine": 0,
+    "equip": 0,
+    "pickup": 0,
+    "pickup_any": 0,
+    "place": 0,
+    "fly": 0,
+    "ride": 0,
+    "combat": 0,
+    "avoid": 0,
+    "creeper_gunpowder": 0,
+    "spear_charge": 0,
+    "mace_smash": 0,
+    "follow": 0,
+    "unlock_vault": 2,
+    "trial_spawner_clear": 3,
+    "trial_spawner_clear_ominous": 2
+  }
+}

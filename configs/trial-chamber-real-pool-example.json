@@ -1,0 +1,18 @@
+{
+  "_comment": "Real, vanilla-generated Trial Chamber pool training example (docs/plans/28-trial-chamber-readiness.md gap 6's multi-chamber pass, local/untracked - not yet run; created to demonstrate the wiring, see that plan's own Status). Run with: ./bin/rsi-train -run-config configs/trial-chamber-real-pool-example.json (after `go build -o bin/rsi-train ./cmd/rsi-train`). Deliberately does NOT set -clone-area-from - mutually exclusive with -trial-chamber-real-pool-size at the flag level (see that flag's own help text): cloneArea's per-episode /clone and this pool's per-episode TaskOverride.ResetOrigin override would fight over the same ground. Pairs with configs/trial-chamber-real-pool-curriculum.json, a dedicated curriculum that keeps only clone-independent fillers (goto/mine/craft) alongside the three real-structure task kinds - configs/curriculum-full.json is the wrong -curriculum-config here precisely because its mine_buried/chain_mine entries need the -clone-area-from this run intentionally omits.",
+  "checkpoint-dir": "./runs/trial-chamber-real-pool-example/checkpoints",
+  "mc-agent-config": "./configs/mc-agent-config.json",
+  "curriculum-config": "./configs/trial-chamber-real-pool-curriculum.json",
+  "_comment_auto_reset_origin": "Required by -trial-chamber-real-pool-size's own per-episode ResetOrigin override mechanism (rlenv.TaskOverride.ResetOrigin, mc-agent v0.0.143+) - without this, Reset never teleports anywhere at all.",
+  "auto-reset-origin": true,
+  "_comment_shared_server": "3 bots against one already-running server, each in its own working area (pkg/parallelenv.WorkingAreaOffset, offset along X only) - see -shared-server's own usage text for the VIEW_DISTANCE/SIMULATION_DISTANCE requirement this places on that server.",
+  "shared-server": true,
+  "parallel-envs": 3,
+  "_comment_pool_size": "~2x parallel-envs (3 bots -> 6 chambers), per -trial-chamber-real-pool-size's own help text, so a policy can't simply memorize one chamber's layout and collision guards rarely need to fall back to no chamber for an episode.",
+  "trial-chamber-real-pool-size": 6,
+  "_comment_pool_base": "Far along +Z past every other region this repo's configs already use (production's own -clone-area-from is at Z=5000, configs/trial-coop-example.json's destination_center is at Z=20000) - same far-Z-placement convention, chosen with enough margin that growing either of those later still can't reach this pool.",
+  "trial-chamber-real-pool-base": "0,0,40000",
+  "trial-chamber-real-pool-spacing": 300,
+  "_comment_cache_file": "Without this, every trainer restart re-places and re-discovers all 6 chambers from scratch (real but one-time cost per chamber, docs/plans/28's own \"Live-verified end to end\" bullet) - this persists the result across restarts of the same world, same mechanism configs/trial-coop-example.json's own chamber reuses by never regenerating geometry at all.",
+  "trial-chamber-real-cache-file": "./runs/trial-chamber-real-pool-example/trial-chamber-pool-cache.json"
+}

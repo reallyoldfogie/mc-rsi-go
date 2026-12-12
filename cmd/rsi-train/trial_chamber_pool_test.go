@@ -125,6 +125,9 @@ func TestApplyChamberAssignment_SpawnerKindOverridesResetOriginAndMobType(t *tes
 	if override.CombatTargetMobType != "minecraft:husk" {
 		t.Errorf("CombatTargetMobType = %q, want %q (the chamber's own discovered mob type, not the curriculum's sampled default)", override.CombatTargetMobType, "minecraft:husk")
 	}
+	if !override.SkipAreaReset {
+		t.Errorf("SkipAreaReset = false, want true on an actual chamber assignment (so a mixed curriculum's cloneArea/clearArea never runs onto this chamber)")
+	}
 	if held != 0 {
 		t.Errorf("held = %d, want 0 (the one chamber's index)", held)
 	}
@@ -149,6 +152,9 @@ func TestApplyChamberAssignment_VaultKindPointsAtVaultPosNotSpawnerPos(t *testin
 	if override.CombatTargetMobType != "" {
 		t.Errorf("CombatTargetMobType = %q, want empty - unlock_vault has no mob to fight", override.CombatTargetMobType)
 	}
+	if !override.SkipAreaReset {
+		t.Errorf("SkipAreaReset = false, want true on an actual chamber assignment")
+	}
 }
 
 func TestApplyChamberAssignment_UnrelatedTaskKindLeavesOverrideUntouched(t *testing.T) {
@@ -169,6 +175,9 @@ func TestApplyChamberAssignment_UnrelatedTaskKindLeavesOverrideUntouched(t *test
 	}
 	if override.CombatTargetMobType != "minecraft:zombie" {
 		t.Errorf("CombatTargetMobType = %q, want untouched %q", override.CombatTargetMobType, "minecraft:zombie")
+	}
+	if override.SkipAreaReset {
+		t.Errorf("SkipAreaReset = true, want false - mine_buried needs its own cloneArea/clearArea to run normally")
 	}
 	if held != -1 {
 		t.Errorf("held = %d, want -1 (nothing acquired)", held)
@@ -229,6 +238,9 @@ func TestApplyChamberAssignment_PoolExhaustedFallsBackToNilResetOrigin(t *testin
 	}
 	if overrideB.ResetOrigin != nil {
 		t.Errorf("bot B's ResetOrigin = %v, want nil (falls back to its own normal ResetOrigin on exhaustion)", overrideB.ResetOrigin)
+	}
+	if overrideB.SkipAreaReset {
+		t.Errorf("bot B's SkipAreaReset = true, want false - no chamber was actually assigned, so its normal cloneArea/clearArea must still run")
 	}
 	if heldB != -1 {
 		t.Errorf("heldB = %d, want -1 (nothing acquired)", heldB)

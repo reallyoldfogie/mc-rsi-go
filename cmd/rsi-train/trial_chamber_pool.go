@@ -172,7 +172,14 @@ var trialChamberPoolTaskKinds = map[string]bool{
 // value (trialSpawnerClearTask.ToOverride's default) would otherwise be
 // wrong for whichever chamber actually gets drawn. unlock_vault points
 // ResetOrigin at the chamber's VaultPos instead of SpawnerPos; it has no
-// mob type to override.
+// mob type to override. Also sets SkipAreaReset (mc-agent v0.0.145+) on
+// every actual assignment, so a run that also sets -clone-area-from
+// (for mine_buried/chain_mine, say) never clones/clears that template
+// onto the real chamber's own position for this one episode - see that
+// field's own doc comment (rlenv/task.go). This is what makes trial-
+// chamber tasks safe to mix into the same curriculum as clone-area-from
+// tasks at all; -trial-chamber-real-pool-size and -clone-area-from are
+// no longer mutually exclusive at the flag level because of it.
 //
 // On pool exhaustion (every chamber already occupied by other bots),
 // leaves override.ResetOrigin nil - the bot falls back to its own normal
@@ -196,6 +203,15 @@ func applyChamberAssignment(override *rlenv.TaskOverride, taskName string, pool 
 		return nil
 	}
 	*held = idx
+	// SkipAreaReset (mc-agent v0.0.145+) stops this episode's
+	// cloneArea/clearArea from running at all - without it, a run that
+	// also sets -clone-area-from (mine_buried/chain_mine's own ore
+	// template) would paste that template straight onto this real
+	// chamber's own geometry every time a chamber-using episode is
+	// drawn. Only set on an actual assignment (not on pool exhaustion
+	// above, which falls back to this episode's normal ResetOrigin and
+	// must clone/clear exactly like any other non-chamber episode).
+	override.SkipAreaReset = true
 	if taskName == "unlock_vault" {
 		origin := layout.VaultPos
 		override.ResetOrigin = &origin
