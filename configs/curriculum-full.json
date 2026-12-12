@@ -1,5 +1,5 @@
 {
-  "_comment": "Full curriculum pool that poses every task kind currently wired through pkg/curriculum + rlenvadapter, so every rlenv action can become legal during training (when its preconditions are met). Built from configs/curriculum.json plus the newer action-space fields (equip/useitem, pickup, place, fly, ride, combat, creeper/spear/mace, follow, avoid, sleep/portal/light-portal, arrive_sneaking). Cross-cutting radii (sleep/portal/light_portal) are injected onto every episode; task kinds are selected uniformly among those with non-empty pools. Notes: (1) follow_target_player_names needs a second real connected player/bot already in the session; (2) portal/light_portal have no DefaultEpisodeSeeder yet \u2014 the working-area template must already provide a portal/frame within radius, or those actions stay masked as nothing-visible; (3) arrive_sneaking only affects goto dispatch; (4) avoid_arrive_at_goal is false here (pure-survival mode) \u2014 docs/plans/27-stealth-avoidance-task-kind.md (local, untracked); (5) unlock_vault/trial_spawner_clear rely on a real trial_spawner+vault being seeded into the -clone-area-from template at startup (seedTrialChamberStructures, cmd/rsi-train/trial_chamber_seed.go) \u2014 docs/plans/28-trial-chamber-readiness.md gap 6 (local, untracked); trial_spawner_mob_types must stay a single entry matching whichever spawner piece is seeded. Sample values mirror production curriculum.json distances/radii and rlenv.DefaultConfig where a default already exists. task_weights boosts newer action-space kinds so the full pool does not dilute them to ~1/N each.",
+  "_comment": "Full curriculum pool that poses every task kind currently wired through pkg/curriculum + rlenvadapter, so every rlenv action can become legal during training (when its preconditions are met). Built from configs/curriculum.json plus the newer action-space fields (equip/useitem, pickup, place, fly, ride, combat, creeper/spear/mace, follow, avoid, sleep/portal/light-portal, arrive_sneaking). Cross-cutting radii (sleep/portal/light_portal) are injected onto every episode; task kinds are selected uniformly among those with non-empty pools. Notes: (1) follow_target_player_names needs a second real connected player/bot already in the session; (2) portal/light_portal have no DefaultEpisodeSeeder yet \u2014 the working-area template must already provide a portal/frame within radius, or those actions stay masked as nothing-visible; (3) arrive_sneaking only affects goto dispatch; (4) avoid_arrive_at_goal is false here (pure-survival mode) \u2014 docs/plans/27-stealth-avoidance-task-kind.md (local, untracked); (5) unlock_vault/trial_spawner_clear rely on a real trial_spawner+vault being seeded into the -clone-area-from template at startup (seedTrialChamberStructures, cmd/rsi-train/trial_chamber_seed.go) \u2014 docs/plans/28-trial-chamber-readiness.md gap 6 (local, untracked); trial_spawner_mob_types must stay a single entry matching whichever spawner piece is seeded; (6) trial_spawner_clear_ominous seeds minecraft:trial_omen for trial_omen_seconds every episode so the same seeded spawner's ominous_config wave actually triggers \u2014 docs/plans/28-trial-chamber-readiness.md gap 5 (local, untracked); the seeded spawner's ominous_config must target the same mob type as trial_spawner_mob_types (it does here \u2014 both normal_config and ominous_config are the zombie variant). Sample values mirror production curriculum.json distances/radii and rlenv.DefaultConfig where a default already exists. task_weights boosts newer action-space kinds so the full pool does not dilute them to ~1/N each.",
   "target_offsets": [
     [
       5,
@@ -367,6 +367,7 @@
     "minecraft:zombie"
   ],
   "trial_spawner_radius": 16,
+  "trial_omen_seconds": 120,
   "task_weights": {
     "goto": 1,
     "mine": 1,
@@ -392,7 +393,8 @@
     "follow": 1,
     "avoid": 3,
     "unlock_vault": 1,
-    "trial_spawner_clear": 1
+    "trial_spawner_clear": 1,
+    "trial_spawner_clear_ominous": 1
   },
   "mine_buried_explore_depth": 3
 }

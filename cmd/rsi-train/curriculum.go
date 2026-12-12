@@ -101,6 +101,10 @@ type curriculumPoolJSON struct {
 	TrialSpawnerMobTypes []string `json:"trial_spawner_mob_types"`
 	TrialSpawnerRadius   int      `json:"trial_spawner_radius"`
 
+	// TrialOmenSeconds poses the trial_spawner_clear_ominous kind — see
+	// curriculum.Pool.TrialOmenSeconds's own doc comment.
+	TrialOmenSeconds int `json:"trial_omen_seconds"`
+
 	// TaskWeights reweights Select among available kinds — see
 	// curriculum.Pool.TaskWeights. Keys are task kind names ("goto",
 	// "combat", "chain_mine", …). Missing keys default to 1.
@@ -188,6 +192,7 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 
 		TrialSpawnerMobTypes: cfg.TrialSpawnerMobTypes,
 		TrialSpawnerRadius:   cfg.TrialSpawnerRadius,
+		TrialOmenSeconds:     cfg.TrialOmenSeconds,
 
 		TaskWeights: cfg.TaskWeights,
 	}, nil

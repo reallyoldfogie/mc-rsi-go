@@ -321,6 +321,17 @@ type Pool struct {
 	TrialSpawnerMobTypes []string
 	TrialSpawnerRadius   int
 
+	// TrialOmenSeconds, if > 0, poses the trial_spawner_clear_ominous kind
+	// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer
+	// and untracked, gap 5) alongside trial_spawner_clear — same mob
+	// types/radius pool above, plus this many seconds of
+	// rlenv.Config.SeedTrialOmenSeconds seeded each episode so the
+	// spawner actually turns ominous (otherwise never happens in
+	// training; nothing else grants minecraft:trial_omen). <= 0 (the
+	// default) disables the ominous variant without touching the plain
+	// trial_spawner_clear kind at all.
+	TrialOmenSeconds int
+
 	// TaskWeights optionally reweights how often Select draws each task
 	// kind (keys are the kind names Task.Name returns: "goto", "mine",
 	// "combat", "chain_gather", …). A missing key defaults to 1 — so a

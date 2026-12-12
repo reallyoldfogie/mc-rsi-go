@@ -88,6 +88,7 @@ var allFactories = []TaskFactory{
 	followFactory{},
 	unlockVaultFactory{},
 	trialSpawnerClearFactory{},
+	trialSpawnerClearOminousFactory{},
 }
 
 func shortName(id string) string { return strings.TrimPrefix(id, "minecraft:") }
@@ -838,6 +839,47 @@ func (trialSpawnerClearFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task 
 	return trialSpawnerClearTask{
 		mobType: pool.TrialSpawnerMobTypes[rng.IntN(len(pool.TrialSpawnerMobTypes))],
 		radius:  pool.TrialSpawnerRadius,
+	}
+}
+
+// trialSpawnerClearOminousTask is trialSpawnerClearTask's ominous variant
+// (docs/plans/28-trial-chamber-readiness.md, local to mc-rsi-trainer and
+// untracked, gap 5): identical wave-clearing loop and success check
+// (trial_spawner_state reaching "cooldown" doesn't distinguish
+// ominous from normal), plus seeding minecraft:trial_omen so the
+// spawner actually enters its harder ominous_config wave instead of
+// never doing so in training.
+type trialSpawnerClearOminousTask struct {
+	mobType string
+	radius  int
+	seconds int
+}
+
+func (t trialSpawnerClearOminousTask) Name() string { return "trial_spawner_clear_ominous" }
+func (t trialSpawnerClearOminousTask) GoalDescription() string {
+	return "clear ominous trial spawner (" + shortName(t.mobType) + ")"
+}
+func (t trialSpawnerClearOminousTask) ToOverride() rlenv.TaskOverride {
+	return rlenv.TaskOverride{
+		GoToTargetDisabled:       true,
+		CombatTargetMobType:      t.mobType,
+		TrialSpawnerSearchRadius: t.radius,
+		SeedTrialOmenSeconds:     t.seconds,
+	}
+}
+
+type trialSpawnerClearOminousFactory struct{}
+
+func (trialSpawnerClearOminousFactory) Kind() string { return "trial_spawner_clear_ominous" }
+
+func (trialSpawnerClearOminousFactory) Available(pool curriculum.Pool) bool {
+	return len(pool.TrialSpawnerMobTypes) > 0 && pool.TrialSpawnerRadius > 0 && pool.TrialOmenSeconds > 0
+}
+func (trialSpawnerClearOminousFactory) Draw(pool curriculum.Pool, rng *rand.Rand) Task {
+	return trialSpawnerClearOminousTask{
+		mobType: pool.TrialSpawnerMobTypes[rng.IntN(len(pool.TrialSpawnerMobTypes))],
+		radius:  pool.TrialSpawnerRadius,
+		seconds: pool.TrialOmenSeconds,
 	}
 }
 

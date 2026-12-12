@@ -560,6 +560,7 @@ func expansionPool() curriculum.Pool {
 		UnlockVaultRadius:         16,
 		TrialSpawnerMobTypes:      []string{"minecraft:zombie"},
 		TrialSpawnerRadius:        16,
+		TrialOmenSeconds:          120,
 	}
 }
 
@@ -573,7 +574,7 @@ func TestSelectProducesExpansionKindsOverManySamples(t *testing.T) {
 	for _, name := range []string{
 		"goto", "equip", "pickup", "pickup_any", "place", "fly", "ride",
 		"combat", "avoid", "creeper_gunpowder", "spear_charge", "mace_smash", "follow",
-		"unlock_vault", "trial_spawner_clear",
+		"unlock_vault", "trial_spawner_clear", "trial_spawner_clear_ominous",
 	} {
 		assert.True(t, seen[name], "%s must be reachable", name)
 	}
@@ -585,6 +586,10 @@ func TestExpansionTaskOverridesPoseTheirActions(t *testing.T) {
 	assert.True(t, flyTask{offset: [3]float64{1, 2, 3}, arrivalRadius: 5}.ToOverride().FlyTargetActive)
 	assert.Equal(t, "minecraft:horse", rideTask{vehicleType: "minecraft:horse", searchRadius: 16}.ToOverride().RideVehicleType)
 	assert.Equal(t, "minecraft:zombie", combatTask{mobType: "minecraft:zombie", radius: 16}.ToOverride().CombatTargetMobType)
+	ominousOverride := trialSpawnerClearOminousTask{mobType: "minecraft:zombie", radius: 16, seconds: 120}.ToOverride()
+	assert.Equal(t, "minecraft:zombie", ominousOverride.CombatTargetMobType)
+	assert.Equal(t, 16, ominousOverride.TrialSpawnerSearchRadius)
+	assert.Equal(t, 120, ominousOverride.SeedTrialOmenSeconds)
 	assert.True(t, creeperGunpowderTask{radius: 16}.ToOverride().CreeperGunpowderActive)
 	assert.Equal(t, "minecraft:zombie", spearChargeTask{mobType: "minecraft:zombie", radius: 16}.ToOverride().SpearChargeTargetMobType)
 	assert.Equal(t, "minecraft:skeleton", maceSmashTask{mobType: "minecraft:skeleton", radius: 16}.ToOverride().MaceSmashTargetMobType)
