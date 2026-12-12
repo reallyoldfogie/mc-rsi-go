@@ -137,7 +137,7 @@ func TestRealTrialChamberPoolPlaceDiscoverLive(t *testing.T) {
 	}
 
 	botSettings := settings
-	botSettings.Connection.Name = "ChamberPoolVerify"
+	botSettings.Connection.Name = "PoolVerifyBot"
 	a, err := connectAgent(ctx, botSettings, "", t.TempDir())
 	if err != nil {
 		t.Fatalf("connectAgent: %v", err)
@@ -178,8 +178,12 @@ func TestRealTrialChamberPoolPlaceDiscoverLive(t *testing.T) {
 	}
 
 	pool.release(idxC)
-	if idx, _, ok := pool.acquire(rand.New(rand.NewPCG(4, 4))); !ok || idx != idxC {
-		t.Fatalf("reacquire after release: idx=%d ok=%v, want idx=%d ok=true (the just-released chamber, the only free one)", idx, ok, idxC)
+	// idxA and idxB were already released above, so the whole pool (not
+	// just idxC) is free here - any index is a valid reacquire, this
+	// only checks that releasing genuinely makes a chamber available
+	// again rather than leaving it stuck occupied.
+	if _, _, ok := pool.acquire(rand.New(rand.NewPCG(4, 4))); !ok {
+		t.Fatalf("reacquire after release: ok = false, want true (release should make a chamber available again)")
 	}
 
 	// applyChamberAssignment end to end against this same pool/layout,

@@ -516,6 +516,63 @@ func verifyRealTrialChamberLayout(ctx context.Context, rcon testenv.RCONHelper, 
 	return check(layout.SpawnerPos, "minecraft:trial_spawner") && check(layout.VaultPos, "minecraft:vault")
 }
 
+// realTrialChamberDiscoveryRetries bounds how many times
+// placeAndDiscoverRealTrialChamber retries placing+discovering one
+// chamber before giving up on it. Needed because
+// discoverRealTrialChamber's landmark-triggered fine pass has a real,
+// measured ~50% per-attempt miss rate live when the only landmark the
+// coarse grid happens to hit sits in a different room than the
+// trial_spawner itself, which can be far enough away that even the
+// fine pass's own radius never reaches it - see
+// docs/bugs/trial-chamber-pool-discovery-flaky-empty-scan.md for the
+// live evidence. Confirmed from PlaceCommand.java's decompiled source
+// (createStructureStart takes serverWorld.getSeed() plus the target
+// ChunkPos as its only randomness inputs) that re-placing at the exact
+// same (x,y,z) would reproduce the identical, already-failed layout -
+// so each retry nudges the X coordinate instead of simply trying
+// again at the same spot.
+const realTrialChamberDiscoveryRetries = 3
+
+// realTrialChamberRetryXOffset is the per-retry X nudge -
+// realTrialChamberMaxDistanceFromCenter's own 116 doubled, so attempt
+// N's structure can never overlap attempt N-1's (the same margin
+// trialChamberPoolCenters's own Z spacing uses, applied along X
+// instead since every pool chamber already shares one X coordinate
+// and a retry's X nudge is purely a within-this-one-chamber-slot
+// scratch move, not a second pool slot).
+const realTrialChamberRetryXOffset = 2 * realTrialChamberMaxDistanceFromCenter
+
+// placeAndDiscoverRealTrialChamber places and discovers one chamber at
+// center, retrying up to realTrialChamberDiscoveryRetries times at a
+// nudged X coordinate if discovery keeps failing (see
+// realTrialChamberDiscoveryRetries's own doc comment for why nudging X
+// is the right retry shape, instead of simply trying the same spot
+// again). The returned layout's Center is always the original center
+// given, regardless of which attempt actually succeeded, so callers
+// that cache/match layouts by Center (findCachedChamberLayout) see
+// this chamber's own slot identity, not an internal retry artifact.
+func placeAndDiscoverRealTrialChamber(ctx context.Context, rcon testenv.RCONHelper, rconAddress, rconPassword string, version testenv.MinecraftVersion, center [3]float64, searchRadius, searchStep, minY, maxY int) (*realTrialChamberLayout, error) {
+	var lastErr error
+	for attempt := 0; attempt < realTrialChamberDiscoveryRetries; attempt++ {
+		attemptCenter := center
+		attemptCenter[0] += float64(attempt) * realTrialChamberRetryXOffset
+		if err := placeRealTrialChamberOnce(ctx, rconAddress, rconPassword, version, attemptCenter); err != nil {
+			lastErr = err
+			log.Printf("placeAndDiscoverRealTrialChamber: attempt %d/%d placing at %v failed: %v", attempt+1, realTrialChamberDiscoveryRetries, attemptCenter, err)
+			continue
+		}
+		layout, err := discoverRealTrialChamber(ctx, rcon, attemptCenter, searchRadius, searchStep, minY, maxY)
+		if err != nil {
+			lastErr = err
+			log.Printf("placeAndDiscoverRealTrialChamber: attempt %d/%d discovering at %v failed: %v", attempt+1, realTrialChamberDiscoveryRetries, attemptCenter, err)
+			continue
+		}
+		layout.Center = center
+		return layout, nil
+	}
+	return nil, fmt.Errorf("giving up after %d attempt(s): %w", realTrialChamberDiscoveryRetries, lastErr)
+}
+
 // loadOrDiscoverRealTrialChamber is the trainer-startup entry point: if
 // cacheFile already holds a layout whose spawner still checks out live,
 // use it (skipping both the ~256-chunk generation and the discovery
@@ -548,10 +605,7 @@ func loadOrDiscoverRealTrialChamber(ctx context.Context, rconAddress, rconPasswo
 		}
 	}
 
-	if err := placeRealTrialChamberOnce(ctx, rconAddress, rconPassword, version, center); err != nil {
-		return nil, err
-	}
-	layout, err := discoverRealTrialChamber(ctx, rcon, center, searchRadius, searchStep, minY, maxY)
+	layout, err := placeAndDiscoverRealTrialChamber(ctx, rcon, rconAddress, rconPassword, version, center, searchRadius, searchStep, minY, maxY)
 	if err != nil {
 		return nil, err
 	}

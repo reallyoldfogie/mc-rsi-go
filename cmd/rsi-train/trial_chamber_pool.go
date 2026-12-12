@@ -62,10 +62,7 @@ func loadOrDiscoverRealTrialChamberPool(ctx context.Context, rconAddress, rconPa
 			layouts[i] = cachedLayout
 			continue
 		}
-		if err := placeRealTrialChamberOnce(ctx, rconAddress, rconPassword, version, center); err != nil {
-			return nil, fmt.Errorf("chamber %d/%d: %w", i+1, len(centers), err)
-		}
-		layout, err := discoverRealTrialChamber(ctx, rcon, center, searchRadius, searchStep, minY, maxY)
+		layout, err := placeAndDiscoverRealTrialChamber(ctx, rcon, rconAddress, rconPassword, version, center, searchRadius, searchStep, minY, maxY)
 		if err != nil {
 			return nil, fmt.Errorf("chamber %d/%d: %w", i+1, len(centers), err)
 		}
