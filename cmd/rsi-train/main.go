@@ -109,8 +109,10 @@ type flags struct {
 	cloneAreaHeight                       int
 	cloneAreaDepth                        int
 	cloneAreaJitter                       int
-	trialChamberRealCenter                string
-	trialChamberRealCenterParsed          [3]float64
+	trialChamberRealPoolSize              int
+	trialChamberRealPoolBase              string
+	trialChamberRealPoolBaseParsed        [3]float64
+	trialChamberRealPoolSpacing           int
 	trialChamberRealCacheFile             string
 	trialChamberRealSearchRadius          int
 	trialChamberRealSearchStep            int
@@ -184,12 +186,14 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.cloneAreaHeight, "clone-area-height", 0, "blocks above -clone-area-from's own Y to include (the air-clearing portion); 0 (the default) uses 4, same as -clear-area-radius's own default")
 	fs.IntVar(&f.cloneAreaDepth, "clone-area-depth", 0, "blocks below -clone-area-from's own Y to include (the ground-healing portion -clear-area-radius never had); 0 (the default) uses 3")
 	fs.IntVar(&f.cloneAreaJitter, "clone-area-jitter", defaultCloneAreaJitter, "picks a uniform-random offset in [-N,+N] blocks for both X and Z of -clone-area-from's own source position, drawn fresh every Reset (rlenv.Config.CloneAreaJitter) - varies *which window* of the template gets cloned, not just where the clone lands (-auto-reset-origin's own jitter already does that). Without this, every episode's seeded ore sits at the exact same position relative to the bot's own spawn, however much the destination itself jitters around the world - found live, 2026-11-07: a policy spectated mid-training mined the identical pattern in the identical relative spot every single episode, a strong sign of a memorized trajectory rather than genuine perception-driven search (docs/plans/21-buried-mining-success.md). Defaults on (unlike every other -clone-area-* flag, which default to off/unchanged) because a fixed template window is exactly the bug this exists to fix - pass 0 explicitly to disable it and keep today's single fixed source. -seed-template-ore-density-pct's own effective seeding radius grows to -clone-area-radius plus this value, and the ore count seeded at startup scales up with it automatically to hold density constant - see that flag's own doc comment.")
-	fs.StringVar(&f.trialChamberRealCenter, "trial-chamber-real-center", "", "\"x,y,z\" placement center for a real, vanilla-generated minecraft:trial_chambers structure (docs/plans/28-trial-chamber-readiness.md gap 6), placed via RCON \"/place structure\" - the identical code path vanilla's own chunk generator uses, so this is real rooms/corridors/architecture and a real trial_spawner, not trial_chamber_seed.go's hand-authored stand-in. Generated ONCE per trainer process (cached - see -trial-chamber-real-cache-file), not per episode: every Reset instead resets just the discovered trial_spawner's own blockstate+NBT in place and clears nearby leftover mobs/items, never re-clones or regenerates any geometry. Covers trial_spawner_clear[_ominous] only, not unlock_vault - see trial_chamber_real.go's own doc comment for why. Overrides the curriculum's own trial_spawner_mob_types with whichever mob type vanilla's own generator actually picked (logged). Empty (the default) leaves trial_chamber_seed.go's existing hand-placed-blocks path as-is. Mutually exclusive with -clone-area-from (refused at startup if both are set): this feature points every Reset's own ResetOrigin straight at the real discovered structure, which -clone-area-from's own per-episode /clone would otherwise overwrite with unrelated ore-template ground. Intended for a single environment (-parallel-envs 1) for this task kind - multiple bots drawing trial_spawner_clear concurrently against the one shared structure this places is not arbitrated here (pkg/trialcoop's barrier is the right tool for genuine multi-bot sharing, not reused here).")
-	fs.StringVar(&f.trialChamberRealCacheFile, "trial-chamber-real-cache-file", "", "path to cache -trial-chamber-real-center's discovered trial_spawner position/config as JSON, so a trainer restart against the same persistent world skips both the ~256-chunk generation and the discovery scan (each a one-time but real cost - see -trial-chamber-real-search-radius/-step). Verified live (a quick \"data get block\" re-check) before being trusted, so a stale cache from a wiped/regenerated world is detected and ignored rather than silently used. Empty (the default) rediscovers from scratch every startup - fine for a short test, costly for a long-running run restarted often.")
-	fs.IntVar(&f.trialChamberRealSearchRadius, "trial-chamber-real-search-radius", defaultTrialChamberRealSearchRadius, "half-width/depth in blocks of the grid discoverRealTrialChamberSpawner scans around -trial-chamber-real-center looking for the real trial_spawner \"/place structure\" generated - sized past data/minecraft/worldgen/structure/trial_chambers.json's own max_distance_from_center (116, extracted from the server jar) by default, so narrowing this risks missing a piece that landed near that bound")
-	fs.IntVar(&f.trialChamberRealSearchStep, "trial-chamber-real-search-step", defaultTrialChamberRealSearchStep, "grid spacing in blocks for discoverRealTrialChamberSpawner's scan; smaller finds a spawner more reliably (real rooms are reported 19-29 blocks per side, so a spawner can still fall between coarse grid points) at the cost of (2*radius/step+1)^3 RCON round trips - a one-time, cacheable cost (-trial-chamber-real-cache-file), not a per-episode one")
-	fs.IntVar(&f.trialChamberRealMinY, "trial-chamber-real-min-y", defaultTrialChamberRealMinY, "lowest Y discoverRealTrialChamberSpawner's scan checks - data/minecraft/worldgen/structure/trial_chambers.json's own start_height is a uniform -40..-20 absolute, widened a little by default for margin")
-	fs.IntVar(&f.trialChamberRealMaxY, "trial-chamber-real-max-y", defaultTrialChamberRealMaxY, "highest Y discoverRealTrialChamberSpawner's scan checks - see -trial-chamber-real-min-y")
+	fs.IntVar(&f.trialChamberRealPoolSize, "trial-chamber-real-pool-size", 0, "how many real, vanilla-generated minecraft:trial_chambers structures (docs/plans/28-trial-chamber-readiness.md gap 6) to place via RCON \"/place structure\" - the identical code path vanilla's own chunk generator uses, so this is real rooms/corridors/architecture and real trial_spawner/vault block entities, not trial_chamber_seed.go's hand-authored stand-in. Every trial_spawner_clear[_ominous]/unlock_vault episode draws a random, currently-unoccupied chamber from this pool (rlenv.TaskOverride.ResetOrigin, mc-agent v0.0.143+) rather than every bot sharing one fixed structure - sized to roughly 2x the bot count so a policy can't simply memorize one chamber's layout, with collision guards so two bots never draw the same occupied chamber in the same episode. Generated ONCE per trainer process (cached - see -trial-chamber-real-cache-file), not per episode: every Reset instead resets just the assigned chamber's own trial_spawner/vault blockstate+NBT in place and clears nearby leftover mobs/items, never re-clones or regenerates any geometry. Each chamber's own discovered mob type overrides the curriculum's sampled trial_spawner_mob_types pick for that one episode (logged on pool exhaustion only, not per-episode - too frequent to be useful there). 0 (the default) disables this entirely and leaves trial_chamber_seed.go's existing hand-placed-blocks path as-is. Requires -trial-chamber-real-pool-base; mutually exclusive with -clone-area-from (refused at startup if both are set) - this feature's own per-episode ResetOrigin override and -clone-area-from's per-episode /clone would fight over the same ground. Multi-bot coop (several bots deliberately sharing one chamber for one task) is not built here - pkg/trialcoop's barrier is the right tool for that, not reused by this pool.")
+	fs.StringVar(&f.trialChamberRealPoolBase, "trial-chamber-real-pool-base", "", "\"x,y,z\" placement center for the first pool chamber; every later chamber is placed -trial-chamber-real-pool-spacing blocks further along +Z from this - same far-Z-placement convention configs/trial-coop-example.json already uses for a template region no bot's own working area (now or after a future -parallel-envs increase) will ever reach. Required when -trial-chamber-real-pool-size > 0.")
+	fs.IntVar(&f.trialChamberRealPoolSpacing, "trial-chamber-real-pool-spacing", defaultTrialChamberRealPoolSpacing, "blocks between consecutive pool chambers' own placement centers along Z - must exceed 2x realTrialChamberMaxDistanceFromCenter (232) so no two generated chambers' own jigsaw pieces can ever overlap; the default adds a comfortable margin past that minimum")
+	fs.StringVar(&f.trialChamberRealCacheFile, "trial-chamber-real-cache-file", "", "path to cache -trial-chamber-real-pool-*'s discovered trial_spawner/vault positions/config for the whole pool as one JSON array, so a trainer restart against the same persistent world skips both the ~256-chunk generation and the discovery scan for every chamber that still verifies live (each a one-time but real cost per chamber - see -trial-chamber-real-search-radius/-step). A cache entry is matched back to its own center, so changing -trial-chamber-real-pool-size/-base/-spacing just rediscovers whichever chambers no longer match rather than reusing stale entries at the wrong location. Empty (the default) rediscovers from scratch every startup - fine for a short test, costly for a long-running run restarted often.")
+	fs.IntVar(&f.trialChamberRealSearchRadius, "trial-chamber-real-search-radius", defaultTrialChamberRealSearchRadius, "half-width/depth in blocks of the grid discoverRealTrialChamber scans around each pool chamber's own center looking for its real trial_spawner/vault \"/place structure\" generated - sized past data/minecraft/worldgen/structure/trial_chambers.json's own max_distance_from_center (116, extracted from the server jar) by default, so narrowing this risks missing a piece that landed near that bound")
+	fs.IntVar(&f.trialChamberRealSearchStep, "trial-chamber-real-search-step", defaultTrialChamberRealSearchStep, "grid spacing in blocks for discoverRealTrialChamber's scan; smaller finds a spawner/vault more reliably (real rooms are reported 19-29 blocks per side, so either can still fall between coarse grid points) at the cost of (2*radius/step+1)^3 RCON round trips per chamber - a one-time, cacheable cost (-trial-chamber-real-cache-file), not a per-episode one")
+	fs.IntVar(&f.trialChamberRealMinY, "trial-chamber-real-min-y", defaultTrialChamberRealMinY, "lowest Y discoverRealTrialChamber's scan checks - data/minecraft/worldgen/structure/trial_chambers.json's own start_height is a uniform -40..-20 absolute, widened a little by default for margin")
+	fs.IntVar(&f.trialChamberRealMaxY, "trial-chamber-real-max-y", defaultTrialChamberRealMaxY, "highest Y discoverRealTrialChamber's scan checks - see -trial-chamber-real-min-y")
 	fs.IntVar(&f.memoryResetClearRadius, "memory-reset-clear-radius", 0, "makes each Reset invalidate every world-memory sighting within this many blocks of the episode's working-area center (rlenv.Config.MemoryResetClearRadius) - for a -clone-area-jitter deployment, where the persistent world-memory store (never reset per episode) otherwise keeps sightings describing ore from a previous episode's completely different cloned window. 0 (the default) disables it. Found necessary live, 2026-11-24: widening -clone-area-radius/-seed-template-ore-count made cross-episode memory staleness suddenly matter (docs/thoughts/ - mine_buried success collapsed 92.8%->2.0%, agents observed standing still spamming 'I don't remember seeing...'), where it previously hadn't under the narrower reshuffle.")
 	fs.Float64Var(&f.memorySeedAccurateProb, "memory-seed-accurate-prob", 0, "probability (rlenv.Config.MemorySeedAccurateProb) that each Reset deliberately seeds a real, freshly-verified MineTargetBlock sighting into memory before the episode starts, rather than waiting for genuine perception - see -memory-seed-inaccurate-prob for the other two legs of this three-way split. Exists because clearing stale memories alone doesn't teach a policy to use memory at all if it's never once had a genuinely useful hit to act on. 0 (the default) disables seeding entirely.")
 	fs.Float64Var(&f.memorySeedInaccurateProb, "memory-seed-inaccurate-prob", 0, "probability (rlenv.Config.MemorySeedInaccurateProb) that each Reset seeds a deliberately *wrong* MineTargetBlock sighting (offset from a real one by -memory-seed-inaccurate-offset blocks) - so the policy also learns not to trust every memory blindly. The remaining probability (1 minus this and -memory-seed-accurate-prob) seeds nothing, same as today. 0 (the default) disables this leg.")
@@ -304,15 +308,21 @@ func parseFlags(args []string) (flags, error) {
 			return flags{}, fmt.Errorf("rsi-train: -clone-area-jitter must be >= 0, got %d", f.cloneAreaJitter)
 		}
 	}
-	if f.trialChamberRealCenter != "" {
+	if f.trialChamberRealPoolSize > 0 {
 		if f.cloneAreaFrom != "" {
-			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-center and -clone-area-from are mutually exclusive - see -trial-chamber-real-center's own help text for why (its ResetOrigin override and -clone-area-from's own per-episode /clone would fight over the same ground)")
+			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-pool-size and -clone-area-from are mutually exclusive - see -trial-chamber-real-pool-size's own help text for why (its ResetOrigin override and -clone-area-from's own per-episode /clone would fight over the same ground)")
 		}
-		parsed, err := parseXYZ(f.trialChamberRealCenter)
+		if f.trialChamberRealPoolBase == "" {
+			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-pool-base is required when -trial-chamber-real-pool-size > 0")
+		}
+		parsed, err := parseXYZ(f.trialChamberRealPoolBase)
 		if err != nil {
-			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-center: %w", err)
+			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-pool-base: %w", err)
 		}
-		f.trialChamberRealCenterParsed = parsed
+		f.trialChamberRealPoolBaseParsed = parsed
+		if minSpacing := 2 * realTrialChamberMaxDistanceFromCenter; f.trialChamberRealPoolSpacing < minSpacing {
+			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-pool-spacing must be >= %d (2x realTrialChamberMaxDistanceFromCenter, so no two chambers' own pieces can overlap), got %d", minSpacing, f.trialChamberRealPoolSpacing)
+		}
 		if f.trialChamberRealSearchRadius <= 0 {
 			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-search-radius must be > 0, got %d", f.trialChamberRealSearchRadius)
 		}
@@ -1207,7 +1217,7 @@ type episodeLimits struct {
 	cloneAreaHeight            int
 	cloneAreaDepth             int
 	cloneAreaJitter            int
-	realTrialChamber           *realTrialChamberLayout
+	realTrialChamberPool       *trialChamberPool
 	memoryResetClearRadius     int
 	memorySeedAccurateProb     float64
 	memorySeedInaccurateProb   float64
@@ -2820,7 +2830,7 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 	// Pre-bot RCON setup needs the same version as the bot connections.
 	// Resolve it once here when configuration did not provide it.
 	version := testenv.MinecraftVersion(base.Connection.Version)
-	if (sharedServer || seedConfig.cloneAreaFrom != nil || seedConfig.trialChamberRealCenter != nil) && version == "" {
+	if (sharedServer || seedConfig.cloneAreaFrom != nil || len(seedConfig.trialChamberRealCenters) > 0) && version == "" {
 		detectedVersion, _, err := rofutils.CheckServerVersion(base.Connection.Address, 0)
 		if err != nil {
 			return nil, [3]float64{}, fmt.Errorf("resolve version for RCON setup: %w", err)
@@ -2881,21 +2891,24 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 			return nil, [3]float64{}, fmt.Errorf("seeding clone-area-from template trial-chamber structures: %w", err)
 		}
 	}
-	// -trial-chamber-real-center is mutually exclusive with
+	// -trial-chamber-real-pool-size is mutually exclusive with
 	// -clone-area-from (validateFlags already refuses both), so this
 	// runs instead of, never alongside, the block above - same
 	// "once, before any bot connects" placement rationale. Attached to
 	// limits (not a new connectEnvironmentRange parameter) since every
 	// later connectEnvironmentRange call this process makes (reconnect-
 	// on-failure, -parallel-envs growth) already reuses this same limits
-	// value.
-	if seedConfig.trialChamberRealCenter != nil {
-		layout, err := loadOrDiscoverRealTrialChamber(ctx, base.RCON.Address, base.RCON.Password, version, *seedConfig.trialChamberRealCenter, seedConfig.trialChamberRealCacheFile, seedConfig.trialChamberRealSearchRadius, seedConfig.trialChamberRealSearchStep, seedConfig.trialChamberRealMinY, seedConfig.trialChamberRealMaxY)
+	// value. Unlike the old single-chamber path, the curriculum's own
+	// trial_spawner_mob_types is left alone here - each pool chamber's
+	// own discovered MobType is applied per-episode instead (see
+	// applyChamberAssignment), since different chambers can have
+	// different mob types.
+	if len(seedConfig.trialChamberRealCenters) > 0 {
+		layouts, err := loadOrDiscoverRealTrialChamberPool(ctx, base.RCON.Address, base.RCON.Password, version, seedConfig.trialChamberRealCenters, seedConfig.trialChamberRealCacheFile, seedConfig.trialChamberRealSearchRadius, seedConfig.trialChamberRealSearchStep, seedConfig.trialChamberRealMinY, seedConfig.trialChamberRealMaxY)
 		if err != nil {
-			return nil, [3]float64{}, fmt.Errorf("placing/discovering real trial chamber: %w", err)
+			return nil, [3]float64{}, fmt.Errorf("placing/discovering real trial chamber pool: %w", err)
 		}
-		applyRealTrialChamberMobType(curriculumPool, layout.MobType)
-		limits.realTrialChamber = layout
+		limits.realTrialChamberPool = newTrialChamberPool(layouts)
 	}
 	return connectEnvironmentRange(ctx, base, 0, n, n, autoResetOrigin, sharedServer, separationChunks, curriculumPool, trainingDataDir, limits, nil)
 }
@@ -2993,22 +3006,29 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 			// Config.Seeder != nil there, not on this function doing
 			// anything itself for those).
 			envCfg.Seeder = craftIngredientSeeder
-			if limits.realTrialChamber != nil {
-				// ResetOrigin override: trial_spawner_clear[_ominous]'s
-				// own TrialSpawnerSearchRadius searches for the real
-				// trial_spawner via a genuine line-of-sight check
-				// (agent.FindVisibleBlock) from wherever the bot
-				// teleports back to every Reset - whatever
-				// applyAutoResetOrigin/applySharedServerWorkingArea
-				// picked above has no idea the real structure exists,
-				// so it must be overridden, not merged with. See
-				// trial_chamber_real.go's own doc comment for why this
-				// feature is single-environment-only: every bot
-				// sharing this same limits value gets the identical
-				// ResetOrigin.
-				origin := limits.realTrialChamber.SpawnerPos
-				envCfg.ResetOrigin = &origin
-				envCfg.Seeder = realTrialChamberSeeder(settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(settings.Connection.Version), limits.realTrialChamber, craftIngredientSeeder)
+			// heldChamberIdx/activeChamberLayout are this bot's own
+			// real-trial-chamber-pool state across episodes (nil pool =
+			// feature disabled, every applyChamberAssignment call below
+			// then a no-op): heldChamberIdx tracks which pool index this
+			// bot currently occupies so applyChamberAssignment can
+			// release it before the next episode's own draw, and
+			// activeChamberLayout is what the pool-aware Seeder reads to
+			// decide whether (and which chamber) to reset in place this
+			// episode - same mutex-guarded-accessor pattern as
+			// taskForEpisode/goalForEpisode below. Unlike the old single-
+			// fixed-chamber path, envCfg.ResetOrigin is NOT set here:
+			// TaskOverride.ResetOrigin (mc-agent v0.0.143+) carries it
+			// per-episode instead, set inside TaskSelector below only for
+			// the task kinds that actually draw a chamber.
+			heldChamberIdx := -1
+			var activeChamberMu sync.Mutex
+			var activeChamberLayout *realTrialChamberLayout
+			if limits.realTrialChamberPool != nil {
+				envCfg.Seeder = realTrialChamberPoolSeeder(settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(settings.Connection.Version), func() *realTrialChamberLayout {
+					activeChamberMu.Lock()
+					defer activeChamberMu.Unlock()
+					return activeChamberLayout
+				}, craftIngredientSeeder)
 			}
 			var taskMu sync.RWMutex
 			var evaluationPlanMu sync.Mutex
@@ -3047,15 +3067,20 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 					scenario := evaluationPlan.Scenarios[evaluationIndex]
 					evaluationIndex++
 					evaluationPlanMu.Unlock()
+					override := scenario.Override
+					chamberLayout := applyChamberAssignment(&override, scenario.Task, limits.realTrialChamberPool, taskRNG, &heldChamberIdx)
+					activeChamberMu.Lock()
+					activeChamberLayout = chamberLayout
+					activeChamberMu.Unlock()
 					taskMu.Lock()
 					selectedTask = scenario.Task
 					selectedGoal = scenario.Goal
-					selectedTargetOffset = scenario.Override.TargetOffset
-					selectedHasTarget = !scenario.Override.GoToTargetDisabled
+					selectedTargetOffset = override.TargetOffset
+					selectedHasTarget = !override.GoToTargetDisabled
 					taskMu.Unlock()
 					recordTaskSelection(selectedTask)
-					logCraftEconomyInventory(settings.Connection.Name, liveAgent, selectedTask, scenario.Override)
-					return scenario.Override
+					logCraftEconomyInventory(settings.Connection.Name, liveAgent, selectedTask, override)
+					return override
 				}
 				evaluationPlanMu.Unlock()
 
@@ -3070,6 +3095,10 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 				override.SleepSearchRadius = curriculumPool.SleepSearchRadius
 				override.PortalSearchRadius = curriculumPool.PortalSearchRadius
 				override.LightPortalSearchRadius = curriculumPool.LightPortalSearchRadius
+				chamberLayout := applyChamberAssignment(&override, task.Name(), limits.realTrialChamberPool, taskRNG, &heldChamberIdx)
+				activeChamberMu.Lock()
+				activeChamberLayout = chamberLayout
+				activeChamberMu.Unlock()
 				taskMu.Lock()
 				selectedTask = task.Name()
 				selectedGoal = task.GoalDescription()

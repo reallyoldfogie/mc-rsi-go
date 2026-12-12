@@ -110,12 +110,13 @@ type templateSeedConfig struct {
 	veinSizeMax            int
 	veinDiscardOnAirChance float64
 
-	// trialChamberRealCenter etc. are -trial-chamber-real-center's own
-	// resolved flags (trial_chamber_real.go, docs/plans/
-	// 28-trial-chamber-readiness.md gap 6) - nil center when unset,
+	// trialChamberRealCenters etc. are -trial-chamber-real-pool-*'s own
+	// resolved flags (trial_chamber_real.go/trial_chamber_pool.go, docs/
+	// plans/28-trial-chamber-readiness.md gap 6) - nil/empty when unset,
 	// mutually exclusive with cloneAreaFrom (validateFlags already
-	// refuses both set together).
-	trialChamberRealCenter       *[3]float64
+	// refuses both set together). One center per pool chamber, already
+	// spaced by -trial-chamber-real-pool-spacing.
+	trialChamberRealCenters      [][3]float64
 	trialChamberRealCacheFile    string
 	trialChamberRealSearchRadius int
 	trialChamberRealSearchStep   int
@@ -145,9 +146,8 @@ func (f flags) templateSeedConfig(curriculumPool *curriculum.Pool) templateSeedC
 		veinSizeMax:            veinSizeMax,
 		veinDiscardOnAirChance: f.seedTemplateOreVeinDiscardOnAirChance,
 	}
-	if f.trialChamberRealCenter != "" {
-		center := f.trialChamberRealCenterParsed
-		cfg.trialChamberRealCenter = &center
+	if f.trialChamberRealPoolSize > 0 {
+		cfg.trialChamberRealCenters = trialChamberPoolCenters(f.trialChamberRealPoolBaseParsed, f.trialChamberRealPoolSize, f.trialChamberRealPoolSpacing)
 		cfg.trialChamberRealCacheFile = f.trialChamberRealCacheFile
 		cfg.trialChamberRealSearchRadius = f.trialChamberRealSearchRadius
 		cfg.trialChamberRealSearchStep = f.trialChamberRealSearchStep

@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/reallyoldfogie/mc-agent/agent"
-	"github.com/reallyoldfogie/mc-agent/rlenv"
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
-	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum"
 )
 
 // This file replaces trial_chamber_seed.go's hand-authored functional
@@ -56,19 +54,37 @@ import (
 // hand-placed-blocks path (trial_chamber_seed.go) remains the only way
 // to train unlock_vault, real-structure or not.
 
-// realTrialChamberLayout is what discoverRealTrialChamberSpawner finds
-// and loadOrDiscoverRealTrialChamber caches to disk: enough to both
-// locate the real, already-generated trial_spawner again (SpawnerPos)
-// and reset it to the exact same configuration vanilla itself gave it
+// realTrialChamberLayout is what discoverRealTrialChamber finds and
+// loadOrDiscoverRealTrialChamber/loadOrDiscoverRealTrialChamberPool cache
+// to disk: enough to both locate the real, already-generated
+// trial_spawner and vault again (SpawnerPos/VaultPos) and reset the
+// spawner to the exact same configuration vanilla itself gave it
 // (MobType/NormalConfig/OminousConfig) - read off the real block, never
 // guessed or hand-authored, so this works for whichever mob type
 // vanilla's own pool-alias randomization happened to pick, not just
-// trial_chamber_seed.go's hardcoded "zombie".
+// trial_chamber_seed.go's hardcoded "zombie". The vault's own config
+// (key_item/loot_table) isn't stored here - unlike the spawner, every
+// real vault's config is vanilla's own static default
+// (VaultConfig.DEFAULT, source-confirmed), identical to
+// trial_chamber_seed.go's existing plainVaultBlock() shape, so
+// resetRealTrialChamberVault doesn't need anything chamber-specific to
+// reset it correctly.
+//
+// Center is this chamber's own placement center (the pool's i-th
+// generated center, for a pool of more than one) - stored so a cache
+// entry can be matched back to the flag-configured center it belongs to
+// rather than assumed positional, and so a config change (pool size,
+// spacing, base) that no longer produces this exact center makes the
+// entry correctly ignored as stale instead of silently reused for the
+// wrong location.
 type realTrialChamberLayout struct {
+	Center        [3]float64 `json:"center"`
 	SpawnerPos    [3]float64 `json:"spawner_pos"`
 	MobType       string     `json:"mob_type"`
 	NormalConfig  string     `json:"normal_config"`
 	OminousConfig string     `json:"ominous_config"`
+	VaultPos      [3]float64 `json:"vault_pos"`
+	VaultFacing   string     `json:"vault_facing"`
 }
 
 // realTrialChamberMaxDistanceFromCenter is
@@ -79,6 +95,12 @@ type realTrialChamberLayout struct {
 // discoverRealTrialChamberSpawner's own default search radius are sized
 // from this real number, not a guess.
 const realTrialChamberMaxDistanceFromCenter = 116
+
+// defaultTrialChamberRealPoolSpacing is -trial-chamber-real-pool-spacing's
+// own default: comfortably past the minimum 2*realTrialChamberMaxDistanceFromCenter
+// (232) this file's own validation requires, so consecutive pool chambers'
+// pieces can never overlap.
+const defaultTrialChamberRealPoolSpacing = 300
 
 // realTrialChamberForceloadMargin is ForceLoadCommand.java's own
 // MAX_CHUNKS=256 cap, expressed as a half-width (in blocks) that still
@@ -217,22 +239,35 @@ func mobTypeFromSpawnerConfig(normalConfig string) (string, bool) {
 // callers both lean on.
 const notABlockEntityResponse = "The target block is not a block entity"
 
+// blockEntityKind classifies a "data get block" response: "" if it's
+// ordinary terrain (not a block entity at all), "trial_spawner"/"vault"
+// if it's one of the two real block entities discoverRealTrialChamber
+// is looking for, or "other" for any other real block entity (a
+// landmark worth a closer look - decorated pots, hoppers, dispensers and
+// the like are common throughout trial_chambers' own corridor/room
+// pieces, confirmed live).
+func blockEntityKind(resp string) string {
+	if strings.Contains(resp, notABlockEntityResponse) || resp == "" {
+		return ""
+	}
+	switch {
+	case strings.Contains(resp, `id: "minecraft:trial_spawner"`):
+		return "trial_spawner"
+	case strings.Contains(resp, `id: "minecraft:vault"`):
+		return "vault"
+	default:
+		return "other"
+	}
+}
+
 // probeBlockEntityAt issues one "data get block" RCON round trip and
-// classifies it: isSpawner (and the fields spawnerHit below needs) if
-// it's the real trial_spawner being searched for, isBlockEntity if it's
-// any *other* real block entity (a landmark worth a closer look -
-// decorated pots, hoppers, dispensers and the like are common
-// throughout trial_chambers' own corridor/room pieces, confirmed live),
-// or neither if it's ordinary terrain.
-func probeBlockEntityAt(ctx context.Context, rcon testenv.RCONHelper, x, y, z int) (resp string, isSpawner, isBlockEntity bool, err error) {
+// classifies it via blockEntityKind.
+func probeBlockEntityAt(ctx context.Context, rcon testenv.RCONHelper, x, y, z int) (resp, kind string, err error) {
 	resp, err = rcon.Exec(ctx, fmt.Sprintf("data get block %d %d %d", x, y, z))
 	if err != nil {
-		return "", false, false, fmt.Errorf("data get block (%d,%d,%d): %w", x, y, z, err)
+		return "", "", fmt.Errorf("data get block (%d,%d,%d): %w", x, y, z, err)
 	}
-	if strings.Contains(resp, notABlockEntityResponse) || resp == "" {
-		return resp, false, false, nil
-	}
-	return resp, strings.Contains(resp, `id: "minecraft:trial_spawner"`), true, nil
+	return resp, blockEntityKind(resp), nil
 }
 
 // spawnerFromBlockEntityResponse turns a confirmed trial_spawner "data
@@ -259,46 +294,92 @@ func spawnerFromBlockEntityResponse(resp string, x, y, z int) (*realTrialChamber
 	}, nil
 }
 
-// realTrialChamberFineStep/Radius are discoverRealTrialChamberSpawner's
-// own second-pass parameters (not exposed as flags - the coarse pass's
+// realTrialChamberFineStep/Radius are discoverRealTrialChamber's own
+// second-pass parameters (not exposed as flags - the coarse pass's
 // radius/step/minY/maxY are the only knobs an operator needs): once the
 // coarse pass finds ANY real block entity (a landmark - a corridor's
 // decorated pot, a dispenser, a hopper), a block-by-block fine pass
 // around it is cheap (one real room/corridor's own neighborhood, not
 // the whole structure) and far more likely to actually land on a
-// trial_spawner than hoping the coarse grid itself did.
+// trial_spawner or vault than hoping the coarse grid itself did.
 const (
 	realTrialChamberFineStep   = 1
 	realTrialChamberFineRadius = 20
 )
 
-// discoverRealTrialChamberSpawner finds the real minecraft:trial_spawner
-// "/place structure" generated inside the chamber around center - there
-// is no RCON primitive to ask "find the nearest block of type X"
-// directly (/locate structure only resolves structure-set placement
-// candidates, not individual block entities inside an already-generated
-// one, and /fill's own replace-counting would destroy the very block
-// being searched for), so this does the straightforward, read-only
-// alternative in two passes:
+// chamberDiscoveryState accumulates discoverRealTrialChamber's own
+// in-progress findings across both the coarse and fine passes, so
+// either pass can feed a hit into the same place and the scan can keep
+// going until *both* the spawner and the vault are found (not just
+// whichever one a single probe happened to hit first).
+type chamberDiscoveryState struct {
+	spawner *realTrialChamberLayout
+	vault   *[3]float64
+}
+
+func (s *chamberDiscoveryState) complete() bool {
+	return s.spawner != nil && s.vault != nil
+}
+
+// absorb feeds one probe's result into s - resp/kind as returned by
+// probeBlockEntityAt. Returns an error only for a malformed trial_spawner
+// response (spawnerFromBlockEntityResponse's own parse failure); a vault
+// hit needs no parsing at all (see realTrialChamberLayout's own doc
+// comment for why).
+func (s *chamberDiscoveryState) absorb(resp, kind string, x, y, z int) error {
+	switch kind {
+	case "trial_spawner":
+		if s.spawner != nil {
+			return nil
+		}
+		layout, err := spawnerFromBlockEntityResponse(resp, x, y, z)
+		if err != nil {
+			return err
+		}
+		s.spawner = layout
+		log.Printf("discoverRealTrialChamber: found real minecraft:trial_spawner at (%d,%d,%d) mobType=%s", x, y, z, layout.MobType)
+	case "vault":
+		if s.vault != nil {
+			return nil
+		}
+		pos := [3]float64{float64(x), float64(y), float64(z)}
+		s.vault = &pos
+		log.Printf("discoverRealTrialChamber: found real minecraft:vault at (%d,%d,%d)", x, y, z)
+	}
+	return nil
+}
+
+// discoverRealTrialChamber finds the real minecraft:trial_spawner and
+// minecraft:vault "/place structure" generated inside the chamber around
+// center - there is no RCON primitive to ask "find the nearest block of
+// type X" directly (/locate structure only resolves structure-set
+// placement candidates, not individual block entities inside an
+// already-generated one, and /fill's own replace-counting would destroy
+// the very block being searched for), so this does the straightforward,
+// read-only alternative in two passes:
 //
-//  1. A coarse grid (radius/step/minY/maxY) over the whole volume,
-//     stopping immediately on a direct trial_spawner hit.
-//  2. Whenever the coarse pass finds any *other* real block entity (a
-//     landmark - see realTrialChamberFineStep/Radius's own doc comment),
-//     a tight, block-by-block pass around it.
+//  1. A coarse grid (radius/step/minY/maxY) over the whole volume.
+//  2. Whenever the coarse pass finds any real block entity at all (a
+//     landmark - see realTrialChamberFineStep/Radius's own doc comment,
+//     including a direct spawner/vault hit, which also gets a fine pass
+//     around it in case the other target is nearby too), a tight,
+//     block-by-block pass around it.
 //
-// A pure single-pass coarse scan (step 8, the whole -64..16 Y range)
-// was tried first and came up empty live, 2026-12-11
+// Keeps scanning (coarse cells, and the fine pass around each landmark)
+// until both targets are found or the whole grid is exhausted - a pure
+// single-pass coarse scan (step 8, the whole -64..16 Y range) was tried
+// first and came up empty live, 2026-12-11
 // (TestRealTrialChamberPlaceDiscoverResetLive) despite coarse hits on a
 // real decorated_pot and hopper nearby in the very same run - the
 // structure was there, the spawner itself just never landed on a grid
-// point. This two-pass design is the fix: a trial_spawner is a tiny
-// target to hit blindly from far away, but trivial to find once a
+// point. This two-pass design is the fix: a trial_spawner or vault is a
+// tiny target to hit blindly from far away, but trivial to find once a
 // landmark has already narrowed the search to one real room's
 // neighborhood.
-func discoverRealTrialChamberSpawner(ctx context.Context, rcon testenv.RCONHelper, center [3]float64, radius, step, minY, maxY int) (*realTrialChamberLayout, error) {
+func discoverRealTrialChamber(ctx context.Context, rcon testenv.RCONHelper, center [3]float64, radius, step, minY, maxY int) (*realTrialChamberLayout, error) {
 	cx, cz := int(math.Floor(center[0])), int(math.Floor(center[2]))
 	var checked int
+	var state chamberDiscoveryState
 	// visited dedupes fine passes: a corridor's own several landmarks
 	// (a pot every few blocks) would otherwise each trigger a redundant
 	// fine scan of overlapping ground.
@@ -313,88 +394,126 @@ func discoverRealTrialChamberSpawner(ctx context.Context, rcon testenv.RCONHelpe
 		return false
 	}
 
-	for y := minY; y <= maxY; y += step {
-		for x := cx - radius; x <= cx+radius; x += step {
-			for z := cz - radius; z <= cz+radius; z += step {
+	for y := minY; y <= maxY && !state.complete(); y += step {
+		for x := cx - radius; x <= cx+radius && !state.complete(); x += step {
+			for z := cz - radius; z <= cz+radius && !state.complete(); z += step {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
-				resp, isSpawner, isBlockEntity, err := probeBlockEntityAt(ctx, rcon, x, y, z)
+				resp, kind, err := probeBlockEntityAt(ctx, rcon, x, y, z)
 				if err != nil {
-					return nil, fmt.Errorf("discoverRealTrialChamberSpawner (coarse): %w", err)
+					return nil, fmt.Errorf("discoverRealTrialChamber (coarse): %w", err)
 				}
 				checked++
-				if isSpawner {
-					layout, err := spawnerFromBlockEntityResponse(resp, x, y, z)
-					if err != nil {
-						return nil, fmt.Errorf("discoverRealTrialChamberSpawner (coarse): %w", err)
-					}
-					log.Printf("discoverRealTrialChamberSpawner: found real minecraft:trial_spawner at (%d,%d,%d) mobType=%s after checking %d cells (coarse pass)", x, y, z, layout.MobType, checked)
-					return layout, nil
-				}
-				if !isBlockEntity || alreadyVisited(x, y, z) {
+				if kind == "" || alreadyVisited(x, y, z) {
 					continue
+				}
+				if err := state.absorb(resp, kind, x, y, z); err != nil {
+					return nil, fmt.Errorf("discoverRealTrialChamber (coarse): %w", err)
+				}
+				if state.complete() {
+					break
 				}
 				visited = append(visited, [3]int{x, y, z})
-				log.Printf("discoverRealTrialChamberSpawner: coarse landmark at (%d,%d,%d) (%q) - running a fine pass nearby", x, y, z, resp)
-				layout, fineChecked, err := fineScanForSpawner(ctx, rcon, x, y, z)
+				log.Printf("discoverRealTrialChamber: coarse landmark at (%d,%d,%d) (%q) - running a fine pass nearby", x, y, z, resp)
+				fineChecked, err := fineScanForLandmarks(ctx, rcon, x, y, z, &state)
 				checked += fineChecked
 				if err != nil {
-					return nil, fmt.Errorf("discoverRealTrialChamberSpawner (fine, around landmark %d,%d,%d): %w", x, y, z, err)
-				}
-				if layout != nil {
-					log.Printf("discoverRealTrialChamberSpawner: found real minecraft:trial_spawner at %v mobType=%s after checking %d cells total (fine pass around landmark %d,%d,%d)", layout.SpawnerPos, layout.MobType, checked, x, y, z)
-					return layout, nil
+					return nil, fmt.Errorf("discoverRealTrialChamber (fine, around landmark %d,%d,%d): %w", x, y, z, err)
 				}
 			}
 		}
 	}
-	return nil, fmt.Errorf("discoverRealTrialChamberSpawner: no minecraft:trial_spawner found in %d cells (coarse+fine) around (%d,?,%d) (radius %d, step %d, y %d..%d, %d landmark(s) fine-scanned) - see this function's own doc comment", checked, cx, cz, radius, step, minY, maxY, len(visited))
+	if !state.complete() {
+		return nil, fmt.Errorf("discoverRealTrialChamber: did not find both a trial_spawner (found=%v) and a vault (found=%v) in %d cells (coarse+fine) around (%d,?,%d) (radius %d, step %d, y %d..%d, %d landmark(s) fine-scanned) - see this function's own doc comment", state.spawner != nil, state.vault != nil, checked, cx, cz, radius, step, minY, maxY, len(visited))
+	}
+	layout := *state.spawner
+	layout.VaultPos = *state.vault
+	layout.VaultFacing = discoverVaultFacing(ctx, rcon, int(layout.VaultPos[0]), int(layout.VaultPos[1]), int(layout.VaultPos[2]))
+	layout.Center = center
+	log.Printf("discoverRealTrialChamber: complete after checking %d cells total - spawner %v, vault %v facing=%s", checked, layout.SpawnerPos, layout.VaultPos, layout.VaultFacing)
+	return &layout, nil
 }
 
-// fineScanForSpawner does discoverRealTrialChamberSpawner's own
-// block-by-block second pass around one coarse landmark, in a cube of
-// side 2*realTrialChamberFineRadius+1 centered on it.
-func fineScanForSpawner(ctx context.Context, rcon testenv.RCONHelper, lx, ly, lz int) (*realTrialChamberLayout, int, error) {
+// realTrialChamberVaultFacings are minecraft:vault's own four possible
+// HorizontalDirectionalBlock.FACING values - "data get block" (used
+// everywhere else in this file) only returns a block entity's NBT, never
+// its blockstate properties (no "facing"/"ominous"/"vault_state" ever
+// appears in any dump this file parses), so discoverVaultFacing probes
+// all four via "execute if block ... minecraft:vault[facing=X] run ..."
+// instead - the one condition that matches is the real one.
+var realTrialChamberVaultFacings = []string{"north", "south", "east", "west"}
+
+// discoverVaultFacing finds which of realTrialChamberVaultFacings the
+// real vault at (x,y,z) actually has, so resetRealTrialChamberVault's own
+// /setblock ... replace never silently rotates it back to a default
+// facing (unspecified blockstate properties in a /setblock call take
+// that block type's own default, not whatever the block already had).
+// Falls back to the first facing (logged) if, somehow, none of the four
+// conditions matches - defensive only, never observed live.
+func discoverVaultFacing(ctx context.Context, rcon testenv.RCONHelper, x, y, z int) string {
+	for _, facing := range realTrialChamberVaultFacings {
+		resp, err := rcon.Exec(ctx, fmt.Sprintf(
+			"execute if block %d %d %d minecraft:vault[facing=%s] run data get block %d %d %d",
+			x, y, z, facing, x, y, z,
+		))
+		if err != nil {
+			log.Printf("discoverVaultFacing: execute if block (%d,%d,%d) facing=%s: %v", x, y, z, facing, err)
+			continue
+		}
+		if strings.Contains(resp, `id: "minecraft:vault"`) {
+			return facing
+		}
+	}
+	log.Printf("discoverVaultFacing: none of %v matched the real vault at (%d,%d,%d) - defaulting to %q", realTrialChamberVaultFacings, x, y, z, realTrialChamberVaultFacings[0])
+	return realTrialChamberVaultFacings[0]
+}
+
+// fineScanForLandmarks does discoverRealTrialChamber's own block-by-block
+// second pass around one coarse landmark, in a cube of side
+// 2*realTrialChamberFineRadius+1 centered on it, feeding any hit into
+// state and stopping early once state.complete().
+func fineScanForLandmarks(ctx context.Context, rcon testenv.RCONHelper, lx, ly, lz int, state *chamberDiscoveryState) (int, error) {
 	r := realTrialChamberFineRadius
 	var checked int
-	for y := ly - r; y <= ly+r; y += realTrialChamberFineStep {
-		for x := lx - r; x <= lx+r; x += realTrialChamberFineStep {
-			for z := lz - r; z <= lz+r; z += realTrialChamberFineStep {
+	for y := ly - r; y <= ly+r && !state.complete(); y += realTrialChamberFineStep {
+		for x := lx - r; x <= lx+r && !state.complete(); x += realTrialChamberFineStep {
+			for z := lz - r; z <= lz+r && !state.complete(); z += realTrialChamberFineStep {
 				if ctx.Err() != nil {
-					return nil, checked, ctx.Err()
+					return checked, ctx.Err()
 				}
-				resp, isSpawner, _, err := probeBlockEntityAt(ctx, rcon, x, y, z)
+				resp, kind, err := probeBlockEntityAt(ctx, rcon, x, y, z)
 				if err != nil {
-					return nil, checked, err
+					return checked, err
 				}
 				checked++
-				if !isSpawner {
+				if kind == "" {
 					continue
 				}
-				layout, err := spawnerFromBlockEntityResponse(resp, x, y, z)
-				if err != nil {
-					return nil, checked, err
+				if err := state.absorb(resp, kind, x, y, z); err != nil {
+					return checked, err
 				}
-				return layout, checked, nil
 			}
 		}
 	}
-	return nil, checked, nil
+	return checked, nil
 }
 
-// verifyRealTrialChamberLayout re-checks a cached layout's SpawnerPos
-// still holds a real minecraft:trial_spawner before trusting it -
-// guards against a stale cache left over from a world that was wiped or
-// regenerated since the cache file was written.
+// verifyRealTrialChamberLayout re-checks a cached layout's SpawnerPos and
+// VaultPos still hold a real minecraft:trial_spawner/minecraft:vault
+// before trusting it - guards against a stale cache left over from a
+// world that was wiped or regenerated since the cache file was written.
 func verifyRealTrialChamberLayout(ctx context.Context, rcon testenv.RCONHelper, layout *realTrialChamberLayout) bool {
-	x, y, z := int(layout.SpawnerPos[0]), int(layout.SpawnerPos[1]), int(layout.SpawnerPos[2])
-	resp, err := rcon.Exec(ctx, fmt.Sprintf("data get block %d %d %d", x, y, z))
-	if err != nil {
-		log.Printf("verifyRealTrialChamberLayout: data get block (%d,%d,%d): %v (treating cache as stale)", x, y, z, err)
-		return false
+	check := func(pos [3]float64, wantID string) bool {
+		x, y, z := int(pos[0]), int(pos[1]), int(pos[2])
+		resp, err := rcon.Exec(ctx, fmt.Sprintf("data get block %d %d %d", x, y, z))
+		if err != nil {
+			log.Printf("verifyRealTrialChamberLayout: data get block (%d,%d,%d): %v (treating cache as stale)", x, y, z, err)
+			return false
+		}
+		return strings.Contains(resp, `id: "`+wantID+`"`)
 	}
-	return strings.Contains(resp, `id: "minecraft:trial_spawner"`)
+	return check(layout.SpawnerPos, "minecraft:trial_spawner") && check(layout.VaultPos, "minecraft:vault")
 }
 
 // loadOrDiscoverRealTrialChamber is the trainer-startup entry point: if
@@ -421,10 +540,10 @@ func loadOrDiscoverRealTrialChamber(ctx context.Context, rconAddress, rconPasswo
 			if jsonErr := json.Unmarshal(data, &cached); jsonErr != nil {
 				log.Printf("loadOrDiscoverRealTrialChamber: %s did not parse as a layout (%v) - rediscovering", cacheFile, jsonErr)
 			} else if verifyRealTrialChamberLayout(ctx, rcon, &cached) {
-				log.Printf("loadOrDiscoverRealTrialChamber: using cached layout from %s: spawner at %v, mobType=%s", cacheFile, cached.SpawnerPos, cached.MobType)
+				log.Printf("loadOrDiscoverRealTrialChamber: using cached layout from %s: spawner at %v, vault at %v, mobType=%s", cacheFile, cached.SpawnerPos, cached.VaultPos, cached.MobType)
 				return &cached, nil
 			} else {
-				log.Printf("loadOrDiscoverRealTrialChamber: cached layout in %s no longer resolves to a real trial_spawner - rediscovering", cacheFile)
+				log.Printf("loadOrDiscoverRealTrialChamber: cached layout in %s no longer resolves to a real trial_spawner/vault - rediscovering", cacheFile)
 			}
 		}
 	}
@@ -432,7 +551,7 @@ func loadOrDiscoverRealTrialChamber(ctx context.Context, rconAddress, rconPasswo
 	if err := placeRealTrialChamberOnce(ctx, rconAddress, rconPassword, version, center); err != nil {
 		return nil, err
 	}
-	layout, err := discoverRealTrialChamberSpawner(ctx, rcon, center, searchRadius, searchStep, minY, maxY)
+	layout, err := discoverRealTrialChamber(ctx, rcon, center, searchRadius, searchStep, minY, maxY)
 	if err != nil {
 		return nil, err
 	}
@@ -485,55 +604,29 @@ func resetRealTrialChamberBlocks(ctx context.Context, rcon testenv.RCONHelper, l
 	return nil
 }
 
-// realTrialChamberSeeder returns an rlenv.EpisodeSeeder that resets
-// layout's real trial_spawner in place before every episode, then
-// delegates to fallback (craftIngredientSeeder, in every real caller) for
-// everything else - mine/craft ingredient-giving, and whatever
-// Environment.Reset's own internal seeding already does unconditionally
-// whenever Config.Seeder is non-nil (combat-mob tracking, vault-key
-// giving, trial-omen seeding - see craftIngredientSeeder's own doc
-// comment). Dials its own RCON connection per call rather than sharing
-// one across calls: N environments' Reset calls run concurrently (see
-// connectEnvironmentRange's own doc comment), and an RCON connection
-// isn't documented as safe for concurrent use.
-//
-// Best effort, matching cloneArea's own precedent (rlenv/environment.go,
-// mc-agent): a reset failure is logged, never fails the episode - a
-// transient RCON hiccup shouldn't abort a long training run, and the
-// worst case (a dirty spawner/leftover mob) just makes one episode
-// harder, not wrong.
-func realTrialChamberSeeder(rconAddress, rconPassword string, version testenv.MinecraftVersion, layout *realTrialChamberLayout, fallback rlenv.EpisodeSeeder) rlenv.EpisodeSeeder {
-	return func(ctx context.Context, seedAgent rlenv.SeedAgent, cfg rlenv.Config) error {
-		rcon, err := agent.DialRCON(ctx, rconAddress, rconPassword, version)
-		if err != nil {
-			log.Printf("realTrialChamberSeeder: dialing RCON: %v (leaving the real trial_spawner's state from the previous episode as-is)", err)
-		} else {
-			if err := resetRealTrialChamberBlocks(ctx, rcon, layout); err != nil {
-				log.Printf("realTrialChamberSeeder: %v", err)
-			}
-			_ = rcon.Close()
-		}
-		if fallback != nil {
-			return fallback(ctx, seedAgent, cfg)
-		}
-		return nil
+// resetRealTrialChamberVault restores layout's real vault to its
+// pristine blockstate+NBT (ominous=false, vault_state=inactive, facing
+// preserved from discovery - see discoverVaultFacing's own doc comment
+// for why that can't just be omitted - and the static default key_item/
+// loot_table, identical to trial_chamber_seed.go's plainVaultBlock())
+// and kills any leftover entities nearby, mirroring
+// resetRealTrialChamberBlocks. The real vault's own config is always
+// this same static default (see realTrialChamberLayout's own doc
+// comment), unlike the spawner's per-chamber MobType/NormalConfig/
+// OminousConfig, so nothing chamber-specific is needed here beyond
+// position and facing.
+func resetRealTrialChamberVault(ctx context.Context, rcon testenv.RCONHelper, layout *realTrialChamberLayout) error {
+	x, y, z := int64(layout.VaultPos[0]), int64(layout.VaultPos[1]), int64(layout.VaultPos[2])
+	nbt := `{id:"minecraft:vault",config:{key_item:{id:"minecraft:trial_key",count:1},loot_table:"minecraft:chests/trial_chambers/reward"}}`
+	cmd := fmt.Sprintf("minecraft:vault[facing=%s,ominous=false,vault_state=inactive]", layout.VaultFacing) + nbt
+	if _, err := rcon.SetBlock(ctx, x, y, z, cmd, "replace").Exec(ctx); err != nil {
+		return fmt.Errorf("resetting real vault at (%d,%d,%d): %w", x, y, z, err)
 	}
-}
-
-// applyRealTrialChamberMobType overrides pool's TrialSpawnerMobTypes
-// with the mob type actually discovered inside the real structure -
-// unlike trial_chamber_seed.go's hand-placed blocks (where the operator
-// chooses the mob type and seedTrialChamberStructures builds a matching
-// block), the real structure's own mob type is decided by vanilla's own
-// pool-alias randomization at generation time and only known after the
-// fact. Logs the override so a curriculum config's own
-// trial_spawner_mob_types value (if any) is never silently ignored.
-func applyRealTrialChamberMobType(pool *curriculum.Pool, mobType string) {
-	if pool == nil {
-		return
+	if _, err := rcon.Exec(ctx, fmt.Sprintf(
+		"execute positioned %d %d %d run kill @e[distance=..%d,type=!minecraft:player]",
+		x, y, z, realTrialChamberCleanupRadius,
+	)); err != nil {
+		return fmt.Errorf("clearing leftover entities around real vault at (%d,%d,%d): %w", x, y, z, err)
 	}
-	if len(pool.TrialSpawnerMobTypes) > 0 && (len(pool.TrialSpawnerMobTypes) != 1 || pool.TrialSpawnerMobTypes[0] != mobType) {
-		log.Printf("applyRealTrialChamberMobType: overriding curriculum trial_spawner_mob_types %v with %q (the real structure's own discovered spawner type)", pool.TrialSpawnerMobTypes, mobType)
-	}
-	pool.TrialSpawnerMobTypes = []string{mobType}
+	return nil
 }

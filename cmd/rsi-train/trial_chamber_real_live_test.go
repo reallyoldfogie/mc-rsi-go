@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,12 +34,12 @@ func freeTCPPortForTest(t *testing.T) int {
 // gap 6's "real geometry" item, finished per the user's own direction to
 // generate once rather than every episode. Exercises the whole pipeline
 // end to end against a real server: place a real minecraft:trial_chambers
-// structure, discover its real trial_spawner by scanning (no coordinates
-// hand-picked anywhere in this test), confirm a second
+// structure, discover its real trial_spawner AND vault by scanning (no
+// coordinates hand-picked anywhere in this test), confirm a second
 // loadOrDiscoverRealTrialChamber call reuses the cache instead of
-// re-placing/re-discovering, then reset the discovered spawner's
-// blockstate+NBT and confirm the reset actually took (not just that the
-// RCON call didn't error).
+// re-placing/re-discovering, then reset the discovered spawner's and
+// vault's blockstate+NBT and confirm each reset actually took (not just
+// that the RCON call didn't error).
 func TestRealTrialChamberPlaceDiscoverResetLive(t *testing.T) {
 	if os.Getenv("MC_RSI_TRAINER_LIVE_CONFIG") == "" {
 		t.Skip("MC_RSI_TRAINER_LIVE_CONFIG not set; skipping (see testing/mcserver_live_test.go's own doc comment for why this repo uses that gate without reading the file)")
@@ -76,7 +77,7 @@ func TestRealTrialChamberPlaceDiscoverResetLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadOrDiscoverRealTrialChamber (first call, should place+discover): %v", err)
 	}
-	t.Logf("discovered real trial_spawner at %v mobType=%s normalConfig=%s ominousConfig=%s", layout.SpawnerPos, layout.MobType, layout.NormalConfig, layout.OminousConfig)
+	t.Logf("discovered real trial_spawner at %v mobType=%s normalConfig=%s ominousConfig=%s; vault at %v facing=%s", layout.SpawnerPos, layout.MobType, layout.NormalConfig, layout.OminousConfig, layout.VaultPos, layout.VaultFacing)
 
 	if _, err := os.Stat(cacheFile); err != nil {
 		t.Fatalf("expected loadOrDiscoverRealTrialChamber to write a cache file at %s: %v", cacheFile, err)
@@ -159,5 +160,40 @@ func TestRealTrialChamberPlaceDiscoverResetLive(t *testing.T) {
 	t.Logf("post-reset block-entity NBT -> %q", dataResp)
 	if got, ok := extractQuotedField(dataResp, "normal_config"); !ok || got != layout.NormalConfig {
 		t.Fatalf("post-reset normal_config = %q, %v, want %q, true", got, ok, layout.NormalConfig)
+	}
+
+	vx, vy, vz := int64(layout.VaultPos[0]), int64(layout.VaultPos[1]), int64(layout.VaultPos[2])
+	if err := resetRealTrialChamberVault(ctx, rcon, layout); err != nil {
+		t.Fatalf("resetRealTrialChamberVault: %v", err)
+	}
+	if err := teleporter.TeleportTo(ctx, layout.VaultPos[0], layout.VaultPos[1], layout.VaultPos[2]+1); err != nil {
+		t.Fatalf("teleporting verification bot next to the vault: %v", err)
+	}
+
+	var vaultProps map[string]string
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		var loaded bool
+		vaultProps, loaded = blockReader.GetBlockPropertiesAt(int(vx), int(vy), int(vz))
+		if loaded && len(vaultProps) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("GetBlockPropertiesAt never returned loaded properties for vault (%d,%d,%d) within budget (last: loaded=%v props=%v)", vx, vy, vz, loaded, vaultProps)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Logf("post-reset vault blockstate -> %v", vaultProps)
+	if vaultProps["ominous"] != "false" || vaultProps["vault_state"] != "inactive" || vaultProps["facing"] != layout.VaultFacing {
+		t.Fatalf("resetRealTrialChamberVault did not restore ominous=false,vault_state=inactive,facing=%s at (%d,%d,%d): got %v", layout.VaultFacing, vx, vy, vz, vaultProps)
+	}
+
+	vaultDataResp, err := rcon.Exec(ctx, fmt.Sprintf("data get block %d %d %d", vx, vy, vz))
+	if err != nil {
+		t.Fatalf("data get block (vault) after reset: %v", err)
+	}
+	t.Logf("post-reset vault block-entity NBT -> %q", vaultDataResp)
+	if !strings.Contains(vaultDataResp, `id: "minecraft:vault"`) {
+		t.Fatalf("post-reset vault NBT does not look like a vault: %q", vaultDataResp)
 	}
 }
