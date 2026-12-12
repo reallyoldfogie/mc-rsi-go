@@ -158,17 +158,20 @@ func TestRunCompletesOneCooperativeRoundAgainstLiveServerLive(t *testing.T) {
 			CloneAreaHeight:   4,
 			CloneAreaDepth:    3,
 			DestinationCenter: fmt.Sprintf("%d,%d,%d", destCenterX, destCenterY, destCenterZ),
-			// unlock_vault, not trial_spawner_clear: the latter's
-			// CombatTargetMobType currently hits a pre-existing,
-			// unrelated mc-agent gap on a fresh live connection -
-			// see docs/bugs/entity-type-registry-never-populated.md.
-			// unlock_vault never calls FindNearestVisibleEntityOfType
-			// at all, so it still fully exercises every bit of this
-			// package's own new code (ChamberArena's shared clone/
-			// forceload/teleport, pvp.MatchBarrier synchronizing two
-			// independent learners, per-participant checkpointing).
-			TaskKind:     TaskUnlockVault,
-			SearchRadius: 16,
+			// trial_spawner_clear, exercising CombatTargetMobType's
+			// own seed-and-detect path (agent.SeedCombatMob then
+			// FindNearestVisibleEntityOfType) - previously worked
+			// around via unlock_vault because of a pre-existing
+			// mc-agent gap on a fresh live connection
+			// (docs/bugs/entity-type-registry-never-populated.md),
+			// now confirmed resolved (that gap doc's own
+			// RESOLVED note, 2026-12-11): LoadRegistriesFromFile
+			// already loads minecraft:entity_type from the per-
+			// version registries.json report, the one-off failure
+			// was a corrupted local cache, not a missing mechanism.
+			TaskKind:            TaskTrialSpawnerClear,
+			TrialSpawnerMobType: "minecraft:zombie",
+			SearchRadius:        16,
 			Participants: []CoopParticipant{
 				{ID: "bot1", HiddenLayers: 2, HiddenSize: 8},
 				{ID: "bot2", HiddenLayers: 2, HiddenSize: 8},
