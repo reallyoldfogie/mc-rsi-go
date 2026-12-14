@@ -128,6 +128,9 @@ func TestApplyChamberAssignment_SpawnerKindOverridesResetOriginAndMobType(t *tes
 	if !override.SkipAreaReset {
 		t.Errorf("SkipAreaReset = false, want true on an actual chamber assignment (so a mixed curriculum's cloneArea/clearArea never runs onto this chamber)")
 	}
+	if !override.SkipResetJitter {
+		t.Errorf("SkipResetJitter = false, want true on an actual chamber assignment (so -auto-reset-origin's own jitter never perturbs this teleport into the surrounding terrain)")
+	}
 	if held != 0 {
 		t.Errorf("held = %d, want 0 (the one chamber's index)", held)
 	}
@@ -159,6 +162,9 @@ func TestApplyChamberAssignment_VaultKindPointsAtVaultApproachTileNotVaultPosIts
 	}
 	if !override.SkipAreaReset {
 		t.Errorf("SkipAreaReset = false, want true on an actual chamber assignment")
+	}
+	if !override.SkipResetJitter {
+		t.Errorf("SkipResetJitter = false, want true - the approach tile is one block wide with solid terrain on every other side, no tolerance for -auto-reset-origin's own jitter")
 	}
 }
 
@@ -202,6 +208,9 @@ func TestApplyChamberAssignment_UnrelatedTaskKindLeavesOverrideUntouched(t *test
 	}
 	if override.SkipAreaReset {
 		t.Errorf("SkipAreaReset = true, want false - mine_buried needs its own cloneArea/clearArea to run normally")
+	}
+	if override.SkipResetJitter {
+		t.Errorf("SkipResetJitter = true, want false - mine_buried needs -auto-reset-origin's own jitter to run normally")
 	}
 	if held != -1 {
 		t.Errorf("held = %d, want -1 (nothing acquired)", held)
@@ -265,6 +274,9 @@ func TestApplyChamberAssignment_PoolExhaustedFallsBackToNilResetOrigin(t *testin
 	}
 	if overrideB.SkipAreaReset {
 		t.Errorf("bot B's SkipAreaReset = true, want false - no chamber was actually assigned, so its normal cloneArea/clearArea must still run")
+	}
+	if overrideB.SkipResetJitter {
+		t.Errorf("bot B's SkipResetJitter = true, want false - no chamber was actually assigned, so its normal -auto-reset-origin jitter must still run")
 	}
 	if heldB != -1 {
 		t.Errorf("heldB = %d, want -1 (nothing acquired)", heldB)

@@ -246,6 +246,16 @@ func applyChamberAssignment(override *rlenv.TaskOverride, taskName string, pool 
 	// above, which falls back to this episode's normal ResetOrigin and
 	// must clone/clear exactly like any other non-chamber episode).
 	override.SkipAreaReset = true
+	// SkipResetJitter (mc-agent v0.0.146+) stops -auto-reset-origin's own
+	// default ±2-block Jitter from perturbing this episode's ResetOrigin
+	// after it's set below. Both branches point at a single walkable
+	// tile surrounded by solid terrain on every other side (the vault's
+	// approach tile, or the spawner's own room) - that jitter is meant
+	// for a generic open working area and has no tolerance here at all;
+	// confirmed live, 2026-12-14: it was still causing "suffocated in a
+	// wall" deaths on both unlock_vault and trial_spawner_clear[_ominous]
+	// resets even after vaultApproachPos fixed the approach tile itself.
+	override.SkipResetJitter = true
 	if taskName == "unlock_vault" {
 		origin := vaultApproachPos(layout.VaultPos, layout.VaultFacing)
 		override.ResetOrigin = &origin
