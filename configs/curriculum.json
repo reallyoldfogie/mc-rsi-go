@@ -253,6 +253,10 @@
   "chain_mine_target_blocks": [
     "minecraft:coal_ore"
   ],
+  "_comment_mine_buried_explore_radius": "Added 2026-12-14 - previously unset (0), silently falling back to rlenv's legacy MineSearchRadius/2 patrol footprint (16x16 total). Unlike configs/curriculum-full.json's own fix (also 2026-12-14), this file is used by the architecture-competition harness (configs/architecture-competition*.json's own curriculum_config), which has no -clone-area-from/seeded-ore-template concept at all (pkg/competition.ServerConfig has no clone-area field) - mine_buried here hunts vanilla's own naturally-generated coal ore, not a dense cloned template, so the '~2x clone-area-radius' pairing that justified 80 elsewhere doesn't transfer. 64 (half=32) is a reasoned starting estimate, not a live-tuned value like the others: 4x this file's own mine_buried_search_radius (16), generous enough to actually search past immediate line-of-sight for vanilla's comparatively dense natural coal distribution, while staying well inside architecture-competition.json's own server.separation_chunks=16 (256 blocks between competitors) so a full-extent patrol can't wander into a neighboring competitor's working area. rlenv's own doc comment on this field is explicit that it's 'a pure knob - the trainer/curriculum owns the value for the run's ore band' with no universal default, so validate this against an actual competition run (spectate for the same 'patrol never reaches ore' live symptom the 2026-11-09 bug showed) rather than trusting it blind.",
+  "mine_buried_explore_radius": 64,
+  "_comment_use_mine_target_memory": "Documented explicitly, 2026-12-14, so this option is discoverable - false is rlenv's own default (zero behavior change) and is correct here: this file's own mc-agent-config.json (./mc-agent-config.json, shared with the competition harness) doesn't configure a world_memory backend, so there would be nothing for the memory-fallback path to read from if this were turned on.",
+  "use_mine_target_memory": false,
   "mine_buried_explore_depth": 3,
   "task_weights": {
     "goto": 1,
