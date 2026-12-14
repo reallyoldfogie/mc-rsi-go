@@ -133,9 +133,9 @@ func TestApplyChamberAssignment_SpawnerKindOverridesResetOriginAndMobType(t *tes
 	}
 }
 
-func TestApplyChamberAssignment_VaultKindPointsAtVaultPosNotSpawnerPos(t *testing.T) {
+func TestApplyChamberAssignment_VaultKindPointsAtVaultApproachTileNotVaultPosItself(t *testing.T) {
 	layouts := []*realTrialChamberLayout{
-		{SpawnerPos: [3]float64{10, -30, 20}, VaultPos: [3]float64{15, -30, 25}, MobType: "minecraft:husk"},
+		{SpawnerPos: [3]float64{10, -30, 20}, VaultPos: [3]float64{15, -30, 25}, VaultFacing: "south", MobType: "minecraft:husk"},
 	}
 	pool := newTrialChamberPool(layouts)
 	rng := rand.New(rand.NewPCG(1, 1))
@@ -146,14 +146,38 @@ func TestApplyChamberAssignment_VaultKindPointsAtVaultPosNotSpawnerPos(t *testin
 	if layout == nil {
 		t.Fatalf("applyChamberAssignment returned nil layout for unlock_vault")
 	}
-	if override.ResetOrigin == nil || *override.ResetOrigin != [3]float64{15, -30, 25} {
-		t.Errorf("ResetOrigin = %v, want &{15,-30,25} (the chamber's VaultPos)", override.ResetOrigin)
+	// VaultPos itself is solid (the vault block) - the walkable approach
+	// tile is one block south (+Z) of it, per VaultFacing. See
+	// vaultApproachPos's own doc comment for why ResetOrigin must never
+	// be VaultPos directly: it suffocates the bot ("death.attack.inWall")
+	// before the episode can ever use the vault.
+	if override.ResetOrigin == nil || *override.ResetOrigin != [3]float64{15, -30, 26} {
+		t.Errorf("ResetOrigin = %v, want &{15,-30,26} (one block south of VaultPos, its facing direction)", override.ResetOrigin)
 	}
 	if override.CombatTargetMobType != "" {
 		t.Errorf("CombatTargetMobType = %q, want empty - unlock_vault has no mob to fight", override.CombatTargetMobType)
 	}
 	if !override.SkipAreaReset {
 		t.Errorf("SkipAreaReset = false, want true on an actual chamber assignment")
+	}
+}
+
+func TestVaultApproachPos(t *testing.T) {
+	vaultPos := [3]float64{15, -30, 25}
+	cases := []struct {
+		facing string
+		want   [3]float64
+	}{
+		{"north", [3]float64{15, -30, 24}},
+		{"south", [3]float64{15, -30, 26}},
+		{"east", [3]float64{16, -30, 25}},
+		{"west", [3]float64{14, -30, 25}},
+		{"", vaultPos}, // unrecognized facing: left unchanged, not guessed
+	}
+	for _, c := range cases {
+		if got := vaultApproachPos(vaultPos, c.facing); got != c.want {
+			t.Errorf("vaultApproachPos(%v, %q) = %v, want %v", vaultPos, c.facing, got, c.want)
+		}
 	}
 }
 

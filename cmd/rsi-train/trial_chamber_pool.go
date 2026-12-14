@@ -171,8 +171,10 @@ var trialChamberPoolTaskKinds = map[string]bool{
 // different vanilla-picked mob types, so the curriculum's own sampled
 // value (trialSpawnerClearTask.ToOverride's default) would otherwise be
 // wrong for whichever chamber actually gets drawn. unlock_vault points
-// ResetOrigin at the chamber's VaultPos instead of SpawnerPos; it has no
-// mob type to override. Also sets SkipAreaReset (mc-agent v0.0.145+) on
+// ResetOrigin at the chamber's own vault approach tile (vaultApproachPos
+// - one block off VaultPos itself, which is solid) instead of
+// SpawnerPos; it has no mob type to override. Also sets SkipAreaReset
+// (mc-agent v0.0.145+) on
 // every actual assignment, so a run that also sets -clone-area-from
 // (for mine_buried/chain_mine, say) never clones/clears that template
 // onto the real chamber's own position for this one episode - see that
@@ -186,6 +188,38 @@ var trialChamberPoolTaskKinds = map[string]bool{
 // ResetOrigin for that one episode rather than blocking - and logs it so
 // an operator can size the pool up (see -trial-chamber-real-pool-size's
 // own help text).
+// vaultApproachPos returns the walkable tile one block off vaultPos in
+// facing's own direction, instead of vaultPos itself - a real vault's
+// own block coordinate is solid (confirmed live via RCON on two
+// different real chambers: the vault block itself never matched
+// #minecraft:air, while the one block toward its discovered facing did,
+// with clear air above it too and solid floor below - the vault's own
+// "front" approach tile). Teleporting straight onto vaultPos instead
+// suffocates the bot immediately ("death.attack.inWall") before the
+// episode ever gets a chance to use the vault - this is what caused
+// unlock_vault's climbing failure rate, confirmed by 10 of the last 11
+// death events in a live run landing in the same second as an
+// unlock_vault task-start marker for that same bot. facing is one of
+// realTrialChamberVaultFacings ("north"/"south"/"east"/"west" -
+// Minecraft's own HorizontalDirectionalBlock convention: north is -Z,
+// south is +Z, east is +X, west is -X); an unrecognized value leaves
+// vaultPos unchanged rather than guessing, since discoverVaultFacing
+// only ever returns one of those four.
+func vaultApproachPos(vaultPos [3]float64, facing string) [3]float64 {
+	approach := vaultPos
+	switch facing {
+	case "north":
+		approach[2]--
+	case "south":
+		approach[2]++
+	case "east":
+		approach[0]++
+	case "west":
+		approach[0]--
+	}
+	return approach
+}
+
 func applyChamberAssignment(override *rlenv.TaskOverride, taskName string, pool *trialChamberPool, rng *rand.Rand, held *int) *realTrialChamberLayout {
 	if pool == nil {
 		return nil
@@ -213,7 +247,7 @@ func applyChamberAssignment(override *rlenv.TaskOverride, taskName string, pool 
 	// must clone/clear exactly like any other non-chamber episode).
 	override.SkipAreaReset = true
 	if taskName == "unlock_vault" {
-		origin := layout.VaultPos
+		origin := vaultApproachPos(layout.VaultPos, layout.VaultFacing)
 		override.ResetOrigin = &origin
 	} else {
 		origin := layout.SpawnerPos
