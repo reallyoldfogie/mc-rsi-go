@@ -253,6 +253,10 @@
   "chain_mine_target_blocks": [
     "minecraft:coal_ore"
   ],
+  "_comment_mine_buried_explore_radius": "Added 2026-12-14 - previously unset (0), silently falling back to rlenv's legacy MineSearchRadius/2 patrol footprint. 80 matches the actual live-confirmed Phase 5 pairing this file backs (docs/plans/21-buried-mining-success.md 'Blocker found 2026-11-13, fixed 2026-11-14' - raised 64->80 alongside -clone-area-radius's 32->40 raise, kept at exactly 2x on purpose) - not a fresh guess. If you pair this file with a different -clone-area-radius R, re-set this to ~2x R instead of trusting 80 blindly.",
+  "mine_buried_explore_radius": 80,
+  "_comment_use_mine_target_memory": "Documented explicitly, 2026-12-14, so this option is discoverable - false is rlenv's own default (zero behavior change), correct unless whatever run uses this file also configures a world_memory backend.",
+  "use_mine_target_memory": false,
   "mine_buried_explore_depth": 3,
   "task_weights": {
     "goto": 1,

@@ -9,6 +9,10 @@
   "mine_buried_required_tool_enchantments": {
     "minecraft:efficiency": 5
   },
+  "_comment_mine_buried_explore_radius": "Added 2026-12-14 - previously unset (0), silently falling back to rlenv's legacy MineSearchRadius/2 patrol footprint. This file's own Phase 2 (docs/plans/21-buried-mining-success.md) never pinned a specific -clone-area-radius to pair this against ('tune from metrics, not dogma'), so 40 here is a reasoned starting estimate (4x this file's own mine_buried_search_radius), not a live-confirmed value like curriculum-with-chain-mine.json's 80 or curriculum-mine-buried-sparse.json's 64. Whatever -clone-area-radius R you actually pair this file with, set this to roughly 2x R (rlenv.Config.MineBuriedExploreRadius's own doc comment) - the patrol quadrant corners sit at half this value and must span the seeded working area.",
+  "mine_buried_explore_radius": 40,
+  "_comment_use_mine_target_memory": "Documented explicitly, 2026-12-14, so this option is discoverable - false is rlenv's own default (zero behavior change), correct unless whatever run uses this file also configures a world_memory backend.",
+  "use_mine_target_memory": false,
   "task_weights": {
     "mine_buried": 1
   }
