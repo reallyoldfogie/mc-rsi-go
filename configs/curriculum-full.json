@@ -255,6 +255,10 @@
   "mine_buried_required_tool_enchantments": {
     "minecraft:efficiency": 5
   },
+  "_comment_mine_buried_explore_radius": "Added 2026-12-14 - previously unset (0), silently falling back to rlenv's legacy MineSearchRadius/2 patrol footprint (8-block half-width, 16x16 total) against this run's own -clone-area-radius 40 (an 81x81 seeded working area, see configs/trial-chamber-real-pool-mixed-example.json) - the exact sparsity bug found live 2026-11-09 and fixed in production's own curriculum file, never backported here. 80 = ~2x clone-area-radius, mirroring production's own pairing for that same clone-area-radius value (see runs/multi-step-2026-10-31-recurrent-cold-256x3/curriculum.json's own history of this field). chain_mine shares this same patrol footprint, so this also fixes its post-craft ore search.",
+  "mine_buried_explore_radius": 80,
+  "_comment_use_mine_target_memory": "Documented explicitly, 2026-12-14, so this option is discoverable - false is rlenv's own default (zero behavior change) and is correct here: this run's mc-agent-config.json doesn't configure a world_memory backend, so there would be nothing for the memory-fallback path to read from if this were turned on.",
+  "use_mine_target_memory": false,
   "sleep_search_radius": 10,
   "portal_search_radius": 16,
   "light_portal_search_radius": 16,
