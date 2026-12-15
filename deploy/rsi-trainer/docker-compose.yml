@@ -10,6 +10,17 @@ services:
       # The trainer reaches these through its SSH local forwards. Keep the
       # remote host firewall restricted to SSH rather than exposing these to
       # the public Internet.
+      #
+      # 2026-12-13: traffic moved to a Tailscale tailnet, so the actually
+      # deployed bind address is 0.0.0.0, not 127.0.0.1 as still written
+      # below - 127.0.0.1 is unreachable over the tailscale0 interface, so
+      # binding there would make these ports unreachable even from inside
+      # the tailnet. The host firewall is being narrowed to allow only port
+      # 22 (SSH) - possibly closed entirely once SSH-over-Tailscale is
+      # confirmed sufficient - so the exposure these ports' 0.0.0.0 bind
+      # implies is still intended to be contained to the tailnet, same
+      # intent as the original 127.0.0.1 comment above, just reachable by a
+      # different path now.
       - "127.0.0.1:25565:25565/tcp"
       - "127.0.0.1:25575:25575/tcp"
     environment:
