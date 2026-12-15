@@ -358,6 +358,7 @@
   "follow_target_player_names": [
     "companion"
   ],
+  "_comment_avoid_mob_types": "warden here (docs/plans/29-ancient-city-readiness.md) trains today exactly like any other avoid mob type - rlenv.Config.AvoidTargetMobType drives agent.SeedAvoidMob unconditionally every Reset, summoning a live Warden near the bot regardless of what structure (if any) it's standing in, so this entry is already live, not just a wired-but-off placeholder. Optionally pair with -ancient-city-pool-size (cmd/rsi-train, gap 6) for a real, vanilla-generated minecraft:ancient_city structure instead of open air: that flag's own applyAncientCityAssignment only fires for this exact task_name/mob_type combination (\"avoid\" + warden, case-insensitive, with or without the \"minecraft:\" prefix), pointing ResetOrigin at the chamber's own discovered sculk_shrieker anchor - see configs/trial-chamber-real-pool-mixed-example.json for the equivalent worked example pairing a curriculum with a real-structure pool flag.",
   "avoid_mob_types": [
     "minecraft:ravager",
     "minecraft:evoker",
