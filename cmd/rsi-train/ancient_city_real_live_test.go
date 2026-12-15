@@ -38,6 +38,13 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 		Name:    "AncientCitySmoke",
 		Version: "1.21.11",
 	}
+	// Explicit RCON port, not EnsureServer's resolveRCONAddress default of
+	// 25575 - found live 2026-12-15: that default collides whenever this
+	// repo's own persistent dev server (docker-compose's mc-1-21-11, which
+	// also binds 25575) is already running, failing container start with
+	// "port is already allocated" before this test's own assertions ever
+	// run.
+	settings.RCON.Address = fmt.Sprintf("127.0.0.1:%d", freeTCPPortForTest(t))
 
 	// Placing (~256 fresh chunks) plus a full discovery scan can take a
 	// while - same wide budget as the trial chamber live test.
