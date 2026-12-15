@@ -118,6 +118,15 @@ type flags struct {
 	trialChamberRealSearchStep            int
 	trialChamberRealMinY                  int
 	trialChamberRealMaxY                  int
+	ancientCityPoolSize                   int
+	ancientCityPoolBase                   string
+	ancientCityPoolBaseParsed             [3]float64
+	ancientCityPoolSpacing                int
+	ancientCityCacheFile                  string
+	ancientCitySearchRadius               int
+	ancientCitySearchStep                 int
+	ancientCityMinY                       int
+	ancientCityMaxY                       int
 	memoryResetClearRadius                int
 	memorySeedAccurateProb                float64
 	memorySeedInaccurateProb              float64
@@ -194,6 +203,14 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.trialChamberRealSearchStep, "trial-chamber-real-search-step", defaultTrialChamberRealSearchStep, "grid spacing in blocks for discoverRealTrialChamber's scan; smaller finds a spawner/vault more reliably (real rooms are reported 19-29 blocks per side, so either can still fall between coarse grid points) at the cost of (2*radius/step+1)^3 RCON round trips per chamber - a one-time, cacheable cost (-trial-chamber-real-cache-file), not a per-episode one")
 	fs.IntVar(&f.trialChamberRealMinY, "trial-chamber-real-min-y", defaultTrialChamberRealMinY, "lowest Y discoverRealTrialChamber's scan checks - data/minecraft/worldgen/structure/trial_chambers.json's own start_height is a uniform -40..-20 absolute, widened a little by default for margin")
 	fs.IntVar(&f.trialChamberRealMaxY, "trial-chamber-real-max-y", defaultTrialChamberRealMaxY, "highest Y discoverRealTrialChamber's scan checks - see -trial-chamber-real-min-y")
+	fs.IntVar(&f.ancientCityPoolSize, "ancient-city-pool-size", 0, "how many real, vanilla-generated minecraft:ancient_city structures (docs/plans/29-ancient-city-readiness.md gap 6) to place via RCON \"/place structure\", mirroring -trial-chamber-real-pool-size's own mechanism exactly. Every \"avoid\"-kind episode whose curriculum-drawn mob type is the Warden (rlenv.TaskOverride.AvoidTargetMobType, matched case-insensitively with or without a \"minecraft:\" prefix) draws a random, currently-unoccupied chamber from this pool and points ResetOrigin (mc-agent v0.0.143+) at the tile directly above the chamber's own discovered minecraft:sculk_shrieker - chosen as the one ResetOrigin anchor because an Ancient City has no single spawner-like block entity the way a Trial Chamber does, and a shrieker doubles as the exact landmark docs/plans/29 gap 1's own sculk-warning-level mirror reacts to. This pool does NOT summon the Warden itself - rlenv.Config.AvoidTargetMobType already does that unconditionally via agent.SeedAvoidMob/clearAvoidMob, the same mechanism every other avoid mob type already relies on, regardless of this flag. Generated ONCE per trainer process (cached - see -ancient-city-cache-file), not per episode: every Reset instead resets just the assigned chamber's own sculk_shrieker blockstate in place and clears nearby leftover mobs/items. 0 (the default) disables this entirely. Requires -ancient-city-pool-base. Safe to combine with -clone-area-from/-trial-chamber-real-pool-size the same way those two are already safe together (TaskOverride.SkipAreaReset, mc-agent v0.0.145+): only an actual assignment sets it, and an avoid-warden episode and a trial-chamber/clone-area episode are drawn from mutually exclusive task kinds in the same curriculum.")
+	fs.StringVar(&f.ancientCityPoolBase, "ancient-city-pool-base", "", "\"x,y,z\" placement center for the first ancient city pool chamber; every later chamber is placed -ancient-city-pool-spacing blocks further along +Z from this, same far-Z-placement convention as -trial-chamber-real-pool-base. Required when -ancient-city-pool-size > 0. Pick a region far enough from -trial-chamber-real-pool-base's own Z range that the two pools' placements can never overlap if both are in use.")
+	fs.IntVar(&f.ancientCityPoolSpacing, "ancient-city-pool-spacing", defaultAncientCityPoolSpacing, "blocks between consecutive ancient city pool chambers' own placement centers along Z - must exceed 2x ancientCityMaxDistanceFromCenter (232) so no two generated chambers' own jigsaw pieces can ever overlap; the default adds a comfortable margin past that minimum, mirroring -trial-chamber-real-pool-spacing")
+	fs.StringVar(&f.ancientCityCacheFile, "ancient-city-cache-file", "", "path to cache -ancient-city-pool-*'s discovered sculk_shrieker anchor positions for the whole pool as one JSON array, mirroring -trial-chamber-real-cache-file exactly. Empty (the default) rediscovers from scratch every startup.")
+	fs.IntVar(&f.ancientCitySearchRadius, "ancient-city-search-radius", defaultAncientCitySearchRadius, "half-width/depth in blocks of the grid discoverAncientCity scans around each pool chamber's own center looking for its real sculk_shrieker \"/place structure\" generated - sized past data/minecraft/worldgen/structure/ancient_city.json's own max_distance_from_center (116, extracted from the server jar) by default, mirroring -trial-chamber-real-search-radius")
+	fs.IntVar(&f.ancientCitySearchStep, "ancient-city-search-step", defaultAncientCitySearchStep, "grid spacing in blocks for discoverAncientCity's scan; mirrors -trial-chamber-real-search-step's own tradeoff (reliability vs. (2*radius/step+1)^3 RCON round trips per chamber, a one-time cacheable cost)")
+	fs.IntVar(&f.ancientCityMinY, "ancient-city-min-y", defaultAncientCityMinY, "lowest Y discoverAncientCity's scan checks - data/minecraft/worldgen/structure/ancient_city.json's own start_height is a single fixed absolute -27, widened a lot by default for margin since jigsaw expansion from that start piece can reach well above or below it, mirroring -trial-chamber-real-min-y's own already-live-proven range")
+	fs.IntVar(&f.ancientCityMaxY, "ancient-city-max-y", defaultAncientCityMaxY, "highest Y discoverAncientCity's scan checks - see -ancient-city-min-y")
 	fs.IntVar(&f.memoryResetClearRadius, "memory-reset-clear-radius", 0, "makes each Reset invalidate every world-memory sighting within this many blocks of the episode's working-area center (rlenv.Config.MemoryResetClearRadius) - for a -clone-area-jitter deployment, where the persistent world-memory store (never reset per episode) otherwise keeps sightings describing ore from a previous episode's completely different cloned window. 0 (the default) disables it. Found necessary live, 2026-11-24: widening -clone-area-radius/-seed-template-ore-count made cross-episode memory staleness suddenly matter (docs/thoughts/ - mine_buried success collapsed 92.8%->2.0%, agents observed standing still spamming 'I don't remember seeing...'), where it previously hadn't under the narrower reshuffle.")
 	fs.Float64Var(&f.memorySeedAccurateProb, "memory-seed-accurate-prob", 0, "probability (rlenv.Config.MemorySeedAccurateProb) that each Reset deliberately seeds a real, freshly-verified MineTargetBlock sighting into memory before the episode starts, rather than waiting for genuine perception - see -memory-seed-inaccurate-prob for the other two legs of this three-way split. Exists because clearing stale memories alone doesn't teach a policy to use memory at all if it's never once had a genuinely useful hit to act on. 0 (the default) disables seeding entirely.")
 	fs.Float64Var(&f.memorySeedInaccurateProb, "memory-seed-inaccurate-prob", 0, "probability (rlenv.Config.MemorySeedInaccurateProb) that each Reset seeds a deliberately *wrong* MineTargetBlock sighting (offset from a real one by -memory-seed-inaccurate-offset blocks) - so the policy also learns not to trust every memory blindly. The remaining probability (1 minus this and -memory-seed-accurate-prob) seeds nothing, same as today. 0 (the default) disables this leg.")
@@ -328,6 +345,28 @@ func parseFlags(args []string) (flags, error) {
 		}
 		if f.trialChamberRealMinY > f.trialChamberRealMaxY {
 			return flags{}, fmt.Errorf("rsi-train: -trial-chamber-real-min-y (%d) must be <= -trial-chamber-real-max-y (%d)", f.trialChamberRealMinY, f.trialChamberRealMaxY)
+		}
+	}
+	if f.ancientCityPoolSize > 0 {
+		if f.ancientCityPoolBase == "" {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-pool-base is required when -ancient-city-pool-size > 0")
+		}
+		parsed, err := parseXYZ(f.ancientCityPoolBase)
+		if err != nil {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-pool-base: %w", err)
+		}
+		f.ancientCityPoolBaseParsed = parsed
+		if minSpacing := 2 * ancientCityMaxDistanceFromCenter; f.ancientCityPoolSpacing < minSpacing {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-pool-spacing must be >= %d (2x ancientCityMaxDistanceFromCenter, so no two chambers' own pieces can overlap), got %d", minSpacing, f.ancientCityPoolSpacing)
+		}
+		if f.ancientCitySearchRadius <= 0 {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-search-radius must be > 0, got %d", f.ancientCitySearchRadius)
+		}
+		if f.ancientCitySearchStep <= 0 {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-search-step must be > 0, got %d", f.ancientCitySearchStep)
+		}
+		if f.ancientCityMinY > f.ancientCityMaxY {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-min-y (%d) must be <= -ancient-city-max-y (%d)", f.ancientCityMinY, f.ancientCityMaxY)
 		}
 	}
 	// clone-area-depth must cover seed-template-ore-max-depth or ore
@@ -1215,6 +1254,7 @@ type episodeLimits struct {
 	cloneAreaDepth             int
 	cloneAreaJitter            int
 	realTrialChamberPool       *trialChamberPool
+	ancientCityPool            *ancientCityPool
 	memoryResetClearRadius     int
 	memorySeedAccurateProb     float64
 	memorySeedInaccurateProb   float64
@@ -2827,7 +2867,7 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 	// Pre-bot RCON setup needs the same version as the bot connections.
 	// Resolve it once here when configuration did not provide it.
 	version := testenv.MinecraftVersion(base.Connection.Version)
-	if (sharedServer || seedConfig.cloneAreaFrom != nil || len(seedConfig.trialChamberRealCenters) > 0) && version == "" {
+	if (sharedServer || seedConfig.cloneAreaFrom != nil || len(seedConfig.trialChamberRealCenters) > 0 || len(seedConfig.ancientCityCenters) > 0) && version == "" {
 		detectedVersion, _, err := rofutils.CheckServerVersion(base.Connection.Address, 0)
 		if err != nil {
 			return nil, [3]float64{}, fmt.Errorf("resolve version for RCON setup: %w", err)
@@ -2910,6 +2950,18 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 			return nil, [3]float64{}, fmt.Errorf("placing/discovering real trial chamber pool: %w", err)
 		}
 		limits.realTrialChamberPool = newTrialChamberPool(layouts)
+	}
+	// Same "once, before any bot connects" placement rationale as the
+	// trial-chamber-pool block above - see ancient_city_real.go's own
+	// top-of-file doc comment for why this pool's chambers are keyed by
+	// mob type ("avoid" + Warden) rather than by task kind the way the
+	// trial chamber pool is.
+	if len(seedConfig.ancientCityCenters) > 0 {
+		layouts, err := loadOrDiscoverAncientCityPool(ctx, base.RCON.Address, base.RCON.Password, version, seedConfig.ancientCityCenters, seedConfig.ancientCityCacheFile, seedConfig.ancientCitySearchRadius, seedConfig.ancientCitySearchStep, seedConfig.ancientCityMinY, seedConfig.ancientCityMaxY)
+		if err != nil {
+			return nil, [3]float64{}, fmt.Errorf("placing/discovering ancient city pool: %w", err)
+		}
+		limits.ancientCityPool = newAncientCityPool(layouts)
 	}
 	return connectEnvironmentRange(ctx, base, 0, n, n, autoResetOrigin, sharedServer, separationChunks, curriculumPool, trainingDataDir, limits, nil)
 }
@@ -3031,6 +3083,26 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 					return activeChamberLayout
 				}, craftIngredientSeeder)
 			}
+			// heldAncientCityIdx/activeAncientCityLayout mirror
+			// heldChamberIdx/activeChamberLayout exactly, one layer down
+			// (docs/plans/29-ancient-city-readiness.md gap 6) - wraps
+			// whatever envCfg.Seeder already is at this point (plain
+			// craftIngredientSeeder, or the trial-chamber-pool-wrapped
+			// version just above) as its own fallback, so both pools can
+			// be active in the same run without stepping on each other:
+			// a bot's episode draws at most one of them per Reset
+			// (applyChamberAssignment/applyAncientCityAssignment gate on
+			// mutually exclusive task-kind/mob-type conditions).
+			heldAncientCityIdx := -1
+			var activeAncientCityMu sync.Mutex
+			var activeAncientCityLayout *ancientCityLayout
+			if limits.ancientCityPool != nil {
+				envCfg.Seeder = ancientCityPoolSeeder(settings.RCON.Address, settings.RCON.Password, testenv.MinecraftVersion(settings.Connection.Version), func() *ancientCityLayout {
+					activeAncientCityMu.Lock()
+					defer activeAncientCityMu.Unlock()
+					return activeAncientCityLayout
+				}, envCfg.Seeder)
+			}
 			var taskMu sync.RWMutex
 			var evaluationPlanMu sync.Mutex
 			var evaluationPlan *competitioncfg.EvaluationPlan
@@ -3073,6 +3145,10 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 					activeChamberMu.Lock()
 					activeChamberLayout = chamberLayout
 					activeChamberMu.Unlock()
+					ancientLayout := applyAncientCityAssignment(&override, scenario.Task, limits.ancientCityPool, taskRNG, &heldAncientCityIdx)
+					activeAncientCityMu.Lock()
+					activeAncientCityLayout = ancientLayout
+					activeAncientCityMu.Unlock()
 					taskMu.Lock()
 					selectedTask = scenario.Task
 					selectedGoal = scenario.Goal
@@ -3100,6 +3176,10 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 				activeChamberMu.Lock()
 				activeChamberLayout = chamberLayout
 				activeChamberMu.Unlock()
+				ancientLayout := applyAncientCityAssignment(&override, task.Name(), limits.ancientCityPool, taskRNG, &heldAncientCityIdx)
+				activeAncientCityMu.Lock()
+				activeAncientCityLayout = ancientLayout
+				activeAncientCityMu.Unlock()
 				taskMu.Lock()
 				selectedTask = task.Name()
 				selectedGoal = task.GoalDescription()

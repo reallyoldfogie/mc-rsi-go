@@ -122,6 +122,17 @@ type templateSeedConfig struct {
 	trialChamberRealSearchStep   int
 	trialChamberRealMinY         int
 	trialChamberRealMaxY         int
+
+	// ancientCityCenters etc. mirror trialChamberRealCenters etc.
+	// exactly - -ancient-city-pool-*'s own resolved flags
+	// (ancient_city_real.go/ancient_city_pool.go, docs/plans/
+	// 29-ancient-city-readiness.md gap 6).
+	ancientCityCenters      [][3]float64
+	ancientCityCacheFile    string
+	ancientCitySearchRadius int
+	ancientCitySearchStep   int
+	ancientCityMinY         int
+	ancientCityMaxY         int
 }
 
 // templateSeedConfig resolves f's -clone-area-from/-clone-area-radius and
@@ -153,6 +164,14 @@ func (f flags) templateSeedConfig(curriculumPool *curriculum.Pool) templateSeedC
 		cfg.trialChamberRealSearchStep = f.trialChamberRealSearchStep
 		cfg.trialChamberRealMinY = f.trialChamberRealMinY
 		cfg.trialChamberRealMaxY = f.trialChamberRealMaxY
+	}
+	if f.ancientCityPoolSize > 0 {
+		cfg.ancientCityCenters = ancientCityPoolCenters(f.ancientCityPoolBaseParsed, f.ancientCityPoolSize, f.ancientCityPoolSpacing)
+		cfg.ancientCityCacheFile = f.ancientCityCacheFile
+		cfg.ancientCitySearchRadius = f.ancientCitySearchRadius
+		cfg.ancientCitySearchStep = f.ancientCitySearchStep
+		cfg.ancientCityMinY = f.ancientCityMinY
+		cfg.ancientCityMaxY = f.ancientCityMaxY
 	}
 	if f.cloneAreaFrom == "" {
 		cfg.oreCount = f.seedTemplateOreCount
