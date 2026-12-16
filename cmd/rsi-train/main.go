@@ -561,6 +561,17 @@ func run(args []string) error {
 	// likely doomed for the same underlying reason.
 	exitTracker := newAgentExitTracker(len(connected), trainingExitTrackerWindow)
 
+	// mobContainmentSweep (mob_containment.go) runs for this whole
+	// process's lifetime, independent of both the non-recurrent and
+	// recurrent round loops below (and of -parallel-envs scaling, since
+	// mobContainmentRegistry.update is called again after every
+	// reconcileEnvCount) - see that file's own doc comments for the full
+	// design: it is what lets -difficulty above peaceful (needed for
+	// Warden spawning at all) coexist with every other RL task that
+	// needs zero ambient hostile mobs.
+	mobContainment := newMobContainmentRegistry(connected)
+	go mobContainmentSweep(ctx, mobContainment)
+
 	envs := make([]rl.Environment, len(connected))
 	episodeTask := "curriculum"
 	if curriculumPool == nil {
@@ -569,8 +580,18 @@ func run(args []string) error {
 	for i, c := range connected {
 		agents.add(c.username, c.agent)
 		index := i
+		box := c.mobContainmentAgentBox
 		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: i}
-		envs[i] = newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker, c.stopWatch)
+		envs[i] = newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) {
+			agents.replaceAgent(index, agent)
+			// Keeps mobContainmentZones (connectEnvironmentRange) current
+			// across this in-place reconnect - see agentBox's own doc
+			// comment (mob_containment.go). box is nil only when this
+			// bot's mobContainmentZones is itself nil.
+			if box != nil {
+				box.set(agent)
+			}
+		}, stop, exitTracker, c.stopWatch)
 	}
 	if state, ok := loadPersistedTrainingState(f.checkpointDir + "/interim"); ok && len(state.Environments) > 0 {
 		if err := restoreEnvironmentStates(envs, state.Environments); err != nil {
@@ -605,7 +626,7 @@ func run(args []string) error {
 	// *actorcritic.RecurrentParams instead.
 	if trainerSettings.RecurrentChunkLen > 0 {
 		return runRecurrentRounds(ctx, stop, f, trainerSettings, connected, envs, environmentID, restartReq,
-			envCountReq, envConfirmer, mcSettings, sharedOriginBase, curriculumPool, episodeTask, agents, exporter, exitTracker)
+			envCountReq, envConfirmer, mcSettings, sharedOriginBase, curriculumPool, episodeTask, agents, exporter, exitTracker, mobContainment)
 	}
 
 	teacherParams, rec, err := loadOrInitTeacher(f.checkpointDir, environmentID, envs[0].ObservationSize(), trainerSettings.HiddenSize, envs[0].ActionSpace(), f.hiddenLayers)
@@ -931,6 +952,7 @@ func run(args []string) error {
 				log.Printf("round %d: scaling to %d parallel envs failed, continuing with %d: %v", round, n, len(connected), rcErr)
 			} else {
 				connected, envs = newConnected, newEnvs
+				mobContainment.update(connected)
 				// Every environment's reseedEvalTasks feeds
 				// cfg.OnBeforeEvaluation, built once from whatever
 				// connected looked like at the time - a newly added
@@ -1776,7 +1798,7 @@ func loadOrInitTeacherRecurrent(checkpointDir, environmentID string, observation
 // paired evaluation reseeding, recovery cleanup, and model-aware export.
 // The model JSON remains additive and uses cRL-go's recurrent codec; the
 // continuation sidecar is optional so older weights-only saves remain valid.
-func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, trainerSettings crlconfig.Settings, connected []connectedEnvironment, envs []rl.Environment, environmentID string, restartReq *restartRequest, envCountReq *envCountRequest, envConfirmer *parallelEnvsConfirmer, mcSettings mcconfig.Settings, sharedOriginBase [3]float64, curriculumPool *curriculum.Pool, episodeTask string, agents *agentRegistry, exporter *checkpointExporter, exitTracker *agentExitTracker) error {
+func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, trainerSettings crlconfig.Settings, connected []connectedEnvironment, envs []rl.Environment, environmentID string, restartReq *restartRequest, envCountReq *envCountRequest, envConfirmer *parallelEnvsConfirmer, mcSettings mcconfig.Settings, sharedOriginBase [3]float64, curriculumPool *curriculum.Pool, episodeTask string, agents *agentRegistry, exporter *checkpointExporter, exitTracker *agentExitTracker, mobContainment *mobContainmentRegistry) error {
 	log.Printf("recurrent mode: running with %d environments; scaling is applied between rounds", len(envs))
 
 	teacherParams, rec, err := loadOrInitTeacherRecurrent(f.checkpointDir, environmentID, envs[0].ObservationSize(), trainerSettings.HiddenSize, envs[0].ActionSpace(), f.hiddenLayers)
@@ -2087,6 +2109,7 @@ func runRecurrentRounds(ctx context.Context, stop context.CancelFunc, f flags, t
 				log.Printf("recurrent round %d: scaling to %d parallel envs failed, continuing with %d: %v", round, n, len(connected), rcErr)
 			} else {
 				connected, envs = newConnected, newEnvs
+				mobContainment.update(connected)
 				cfg.OnBeforeEvaluation = markEvaluationInProgress(pairedEvalTaskReseeder(evalTaskReseeders(connected)))
 				metricParallelEnvs.Set(float64(len(connected)))
 				envConfirmer.scheduleConfirm(len(connected))
@@ -2781,9 +2804,32 @@ type connectedEnvironment struct {
 	// username is this bot's connection name (settings.Connection.Name),
 	// kept alongside agent purely for agentRegistry's dashboard identity —
 	// nothing about training itself needs it off of settings.
-	username       string
-	env            rl.Environment
-	taskForEpisode func() string
+	username string
+	env      rl.Environment
+	// rconAddress/rconPassword/version identify this bot's own server,
+	// kept alongside agent purely for mobContainmentSweep
+	// (mob_containment.go) to group connected bots by server and dial
+	// RCON against the right one - nothing about ordinary training
+	// itself needs these off of settings.
+	rconAddress  string
+	rconPassword string
+	version      testenv.MinecraftVersion
+	// mobContainmentZones is this bot's own source of legitimate-mob
+	// zones for mobContainmentSweep - see that type's own doc comment.
+	// nil when curriculum task selection is off and this episode's
+	// static Config never sets a mob-type override either.
+	mobContainmentZones mobContainmentZoneSource
+	// mobContainmentAgentBox is the agentBox mobContainmentZones reads
+	// this bot's live position through (mob_containment.go), rather than
+	// closing over a models.Agent value directly. Both
+	// newReconnectingEnvironment call sites (run, reconcileEnvCount) call
+	// box.set on every successful in-place reconnect, alongside the
+	// existing agents.replaceAgent dashboard update - so this box, and
+	// therefore mobContainmentZones, always reflects whichever agent is
+	// actually live right now, reconnects included. nil exactly when
+	// mobContainmentZones is nil.
+	mobContainmentAgentBox *agentBox
+	taskForEpisode         func() string
 	// goalForEpisode is taskForEpisode's own counterpart for the
 	// dashboard's Goal stat — see instrumentedEnvironment.goalForEpisode's
 	// own doc comment.
@@ -3110,6 +3156,20 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 			selectedTask := taskName(settings.Env)
 			selectedGoal := goalForSettings(settings.Env)
 			selectedTargetOffset, selectedHasTarget := targetOffsetForSettings(settings.Env)
+			// selectedCombatMobType/selectedAvoidMobType/
+			// selectedSpearMobType/selectedMaceMobType are
+			// taskMu-guarded, same as selectedTask above - this
+			// episode's resolved TaskOverride.CombatTargetMobType/
+			// AvoidTargetMobType/SpearChargeTargetMobType/
+			// MaceSmashTargetMobType, read by mobContainmentZones below
+			// for mobContainmentSweep (mob_containment.go). Initialized
+			// from envCfg's own static values so there's a sane answer
+			// before TaskSelector ever runs once, same as selectedTask's
+			// own taskName(settings.Env) initializer.
+			selectedCombatMobType := envCfg.CombatTargetMobType
+			selectedAvoidMobType := envCfg.AvoidTargetMobType
+			selectedSpearMobType := envCfg.SpearChargeTargetMobType
+			selectedMaceMobType := envCfg.MaceSmashTargetMobType
 			// Each environment gets its own rng, not a shared one: N
 			// environments' Reset calls run concurrently (see
 			// leapfrog.Round's rollout collection), and math/rand/v2's
@@ -3154,6 +3214,10 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 					selectedGoal = scenario.Goal
 					selectedTargetOffset = override.TargetOffset
 					selectedHasTarget = !override.GoToTargetDisabled
+					selectedCombatMobType = override.CombatTargetMobType
+					selectedAvoidMobType = override.AvoidTargetMobType
+					selectedSpearMobType = override.SpearChargeTargetMobType
+					selectedMaceMobType = override.MaceSmashTargetMobType
 					taskMu.Unlock()
 					recordTaskSelection(selectedTask)
 					logCraftEconomyInventory(settings.Connection.Name, liveAgent, selectedTask, override)
@@ -3185,6 +3249,10 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 				selectedGoal = task.GoalDescription()
 				selectedTargetOffset = override.TargetOffset
 				selectedHasTarget = !override.GoToTargetDisabled
+				selectedCombatMobType = override.CombatTargetMobType
+				selectedAvoidMobType = override.AvoidTargetMobType
+				selectedSpearMobType = override.SpearChargeTargetMobType
+				selectedMaceMobType = override.MaceSmashTargetMobType
 				taskMu.Unlock()
 				recordTaskSelection(selectedTask)
 				logCraftEconomyInventory(settings.Connection.Name, liveAgent, selectedTask, override)
@@ -3208,6 +3276,52 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 				defer taskMu.RUnlock()
 				return selectedTargetOffset, selectedHasTarget
 			}
+			// mobContainmentAgentBox is read by mobContainmentZones below
+			// instead of closing over a directly, so a later in-place
+			// reconnect (attemptReconnectAndSwap calling box.set via the
+			// newReconnectingEnvironment callback below) keeps this
+			// closure pointed at whichever agent is actually live right
+			// now - see agentBox's own doc comment (mob_containment.go).
+			mobContainmentAgentBox := newAgentBox(a)
+			// mobContainmentZones feeds mobContainmentSweep
+			// (mob_containment.go): combat/spear_charge/mace_smash/avoid
+			// zones are centered on this bot's own current live
+			// position (agent.SeedCombatMob/SeedSpearMob/SeedMaceMob/
+			// SeedAvoidMob all summon relative to the bot, never a fixed
+			// structure location - see mobContainmentBotRadius's own doc
+			// comment), read fresh via mobContainmentAgentBox.get().
+			// GetPositionSimple() on every call since the bot keeps
+			// moving during an episode (and may be a freshly reconnected
+			// agent, not the one this closure was built with);
+			// trial-chamber zones are centered on activeChamberLayout's
+			// own discovered, fixed SpawnerPos instead. activeAncientCity
+			// Layout needs no zone of its own here: applyAncientCityAssignment
+			// only ever repositions ResetOrigin (where the bot spawns),
+			// never where SeedAvoidMob's Warden actually spawns, so the
+			// bot-position zone above already covers it.
+			mobContainmentZones := func() []mobContainmentZone {
+				taskMu.RLock()
+				combatType, avoidType := selectedCombatMobType, selectedAvoidMobType
+				spearType, maceType := selectedSpearMobType, selectedMaceMobType
+				taskMu.RUnlock()
+
+				var zones []mobContainmentZone
+				if pos, ok := mobContainmentAgentBox.get().GetPositionSimple(); ok {
+					for _, mobType := range [...]string{combatType, avoidType, spearType, maceType} {
+						if mobType != "" {
+							zones = append(zones, mobContainmentZone{MobType: normalizeMobType(mobType), X: pos.X, Y: pos.Y, Z: pos.Z, Radius: mobContainmentBotRadius})
+						}
+					}
+				}
+
+				activeChamberMu.Lock()
+				chamber := activeChamberLayout
+				activeChamberMu.Unlock()
+				if chamber != nil && chamber.MobType != "" {
+					zones = append(zones, mobContainmentZone{MobType: normalizeMobType(chamber.MobType), X: chamber.SpawnerPos[0], Y: chamber.SpawnerPos[1], Z: chamber.SpawnerPos[2], Radius: mobContainmentChamberRadius})
+				}
+				return zones
+			}
 			env, err := rlenv.New(liveAgent, actions.NewRegistry(), envCfg)
 			if err != nil {
 				closeConnectedAgent(a)
@@ -3216,11 +3330,16 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 			}
 			connected = append(connected, connectedEnvironment{
 				agent:                  a,
+				rconAddress:            settings.RCON.Address,
+				rconPassword:           settings.RCON.Password,
+				version:                testenv.MinecraftVersion(settings.Connection.Version),
 				username:               settings.Connection.Name,
 				env:                    env,
 				taskForEpisode:         taskForEpisode,
 				goalForEpisode:         goalForEpisode,
 				targetOffsetForEpisode: targetOffsetForEpisode,
+				mobContainmentZones:    mobContainmentZones,
+				mobContainmentAgentBox: mobContainmentAgentBox,
 				reseedEvalTasks:        taskPCG.Seed,
 				setEvaluationPlan: func(plan *competitioncfg.EvaluationPlan) {
 					evaluationPlanMu.Lock()
@@ -3246,13 +3365,43 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 			return nil, resolvedBase, fmt.Errorf("constructing environment %d/%d: %w", i, n, err)
 		}
 
+		// No curriculum, no TaskSelector: envCfg's mob-type overrides are
+		// fixed for this bot's entire lifetime (never reassigned per
+		// episode the way the curriculum branch's selected* vars are),
+		// so this closure only needs to re-read the bot's own live
+		// position each call, same reasoning as the curriculum branch's
+		// own mobContainmentZones (see its doc comment above).
+		combatType, avoidType := envCfg.CombatTargetMobType, envCfg.AvoidTargetMobType
+		spearType, maceType := envCfg.SpearChargeTargetMobType, envCfg.MaceSmashTargetMobType
+		// mobContainmentAgentBox: see the curriculum branch's own doc
+		// comment above for why this indirection (rather than closing
+		// over a directly) is needed.
+		mobContainmentAgentBox := newAgentBox(a)
+		mobContainmentZones := func() []mobContainmentZone {
+			pos, ok := mobContainmentAgentBox.get().GetPositionSimple()
+			if !ok {
+				return nil
+			}
+			var zones []mobContainmentZone
+			for _, mobType := range [...]string{combatType, avoidType, spearType, maceType} {
+				if mobType != "" {
+					zones = append(zones, mobContainmentZone{MobType: normalizeMobType(mobType), X: pos.X, Y: pos.Y, Z: pos.Z, Radius: mobContainmentBotRadius})
+				}
+			}
+			return zones
+		}
 		connected = append(connected, connectedEnvironment{
 			agent:                  a,
+			rconAddress:            settings.RCON.Address,
+			rconPassword:           settings.RCON.Password,
+			version:                testenv.MinecraftVersion(settings.Connection.Version),
 			username:               settings.Connection.Name,
 			env:                    env,
 			taskForEpisode:         func() string { return taskName(settings.Env) },
 			goalForEpisode:         func() string { return goalForSettings(settings.Env) },
 			targetOffsetForEpisode: func() ([3]float64, bool) { return targetOffsetForSettings(settings.Env) },
+			mobContainmentZones:    mobContainmentZones,
+			mobContainmentAgentBox: mobContainmentAgentBox,
 			stopWatch:              make(chan struct{}),
 		})
 		connected[len(connected)-1].reconnect = func(reconnectCtx context.Context) (connectedEnvironment, error) {
@@ -3306,10 +3455,19 @@ func reconcileEnvCount(ctx context.Context, stop context.CancelFunc, connected [
 	}
 	for _, c := range added {
 		index := len(connected)
+		box := c.mobContainmentAgentBox
 		agents.add(c.username, c.agent)
 		connected = append(connected, c)
 		inst := &instrumentedEnvironment{env: c.env, health: healthProviderForAgent(c.agent), task: episodeTask, taskForEpisode: c.taskForEpisode, goalForEpisode: c.goalForEpisode, targetOffsetForEpisode: c.targetOffsetForEpisode, registry: agents, index: index}
-		envs = append(envs, newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) { agents.replaceAgent(index, agent) }, stop, exitTracker, c.stopWatch))
+		envs = append(envs, newReconnectingEnvironment(ctx, inst, c.agent, c.username, c.reconnect, func(agent models.Agent) {
+			agents.replaceAgent(index, agent)
+			// See the matching callback in run's own connection loop
+			// above for why: keeps mobContainmentZones current across
+			// this bot's in-place reconnects.
+			if box != nil {
+				box.set(agent)
+			}
+		}, stop, exitTracker, c.stopWatch))
 	}
 	exitTracker.setTotal(len(connected))
 	return connected, envs, nil
