@@ -104,7 +104,7 @@ go build -o rsi-train ./cmd/rsi-train
   {
     "connection": { "address": "localhost:25565", "offline": true, "name": "RSITrainerBot" },
     "rcon": { "address": "localhost:25575", "password": "changeme" },
-    "env": { "target_offset": [5, 0, 0], "arrival_threshold": 1.5, "step_timeout_seconds": 10 }
+    "env": { "target_offset": [5, 0, 0], "arrival_threshold": 1.5, "step_timeout_seconds": 15 }
   }
   ```
 - **`-checkpoint-dir`** — a directory `rsi-train` reads its latest saved generation from (if any)

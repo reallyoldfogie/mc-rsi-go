@@ -10,7 +10,7 @@
     "password": "MC_RSI_TRAINER_2026"
   },
   "env": {
-    "step_timeout_seconds": 10,
+    "step_timeout_seconds": 15,
     "seed_episodes": true
   },
   "logging": {
