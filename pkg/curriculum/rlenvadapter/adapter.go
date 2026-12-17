@@ -1010,6 +1010,73 @@ func TaskSelector(pool curriculum.Pool, rng *rand.Rand) rlenv.TaskSelector {
 		override.SleepSearchRadius = pool.SleepSearchRadius
 		override.PortalSearchRadius = pool.PortalSearchRadius
 		override.LightPortalSearchRadius = pool.LightPortalSearchRadius
+		ApplyMixedEpisode(&override, pool, rng)
 		return override
 	}
+}
+
+// ApplyMixedEpisode layers docs/plans/31-cross-task-mob-reactivity.md
+// (local to mc-rsi-trainer and untracked) Part 4's secondary hostile-mob
+// encounter onto override, the same cross-cutting way TaskSelector
+// above already injects SleepSearchRadius/PortalSearchRadius onto
+// whatever override the primary task's own ToOverride() produced - call
+// this after that injection, not instead of it. cmd/rsi-train's own
+// TaskSelector closure (which calls Select directly rather than this
+// function, for the same Name/GoalDescription reason TaskSelector's own
+// doc comment gives) must call this itself rather than get it for free.
+//
+// A no-op whenever MixedEpisodeRate <= 0 or MixedThreatMobTypes is empty
+// (the wired-but-off default), whenever override already has
+// CombatTargetMobType or AvoidTargetMobType set (the primary task's own
+// Kind already claimed that field - combat, avoid,
+// trial_spawner_clear[_ominous] - checked on the override's actual
+// fields rather than a hardcoded kind-name list so a future Kind that
+// also sets one of these fields is excluded automatically), or whenever
+// the per-episode roll against MixedEpisodeRate misses.
+//
+// On a hit, draws one mob type uniformly from MixedThreatMobTypes and
+// classifies it via rlenv.ClassifyMobReaction (Part 1): ReactionFight
+// sets CombatTargetMobType plus CombatSecondary=true (Part 2, so the
+// kill doesn't end the episode early); ReactionFlee sets
+// AvoidTargetMobType alone, no extra field, per Part 3's decision not to
+// suppress Flee's own done-reason. ReactionIgnore does nothing - should
+// never happen given ValidateMixedThreatMobTypes is meant to be called
+// at startup, but this function doesn't re-validate per call, so a
+// config that skipped that check just gets a quiet no-op episode rather
+// than a crash.
+func ApplyMixedEpisode(override *rlenv.TaskOverride, pool curriculum.Pool, rng *rand.Rand) {
+	if pool.MixedEpisodeRate <= 0 || len(pool.MixedThreatMobTypes) == 0 {
+		return
+	}
+	if override.CombatTargetMobType != "" || override.AvoidTargetMobType != "" {
+		return
+	}
+	if rng.Float64() >= pool.MixedEpisodeRate {
+		return
+	}
+	mobType := pool.MixedThreatMobTypes[rng.IntN(len(pool.MixedThreatMobTypes))]
+	switch rlenv.ClassifyMobReaction(mobType) {
+	case rlenv.ReactionFight:
+		override.CombatTargetMobType = mobType
+		override.CombatSecondary = true
+	case rlenv.ReactionFlee:
+		override.AvoidTargetMobType = mobType
+	}
+}
+
+// ValidateMixedThreatMobTypes reports an error if any entry of
+// pool.MixedThreatMobTypes classifies as rlenv.ReactionIgnore via
+// rlenv.ClassifyMobReaction - a config mistake (a typo, a non-hostile
+// type, an unrecognized name) that would otherwise only surface as
+// ApplyMixedEpisode silently drawing a no-op episode at a random later
+// time. Kept out of curriculum.ValidatePool itself (which is deliberately
+// free of the rlenv import this check needs - see that package's own doc
+// comment) - call this alongside ValidatePool at startup instead.
+func ValidateMixedThreatMobTypes(pool curriculum.Pool) error {
+	for _, mobType := range pool.MixedThreatMobTypes {
+		if rlenv.ClassifyMobReaction(mobType) == rlenv.ReactionIgnore {
+			return fmt.Errorf("rlenvadapter: mixed_threat_mob_types entry %q does not classify as Fight or Flee (rlenv.ClassifyMobReaction)", mobType)
+		}
+	}
+	return nil
 }

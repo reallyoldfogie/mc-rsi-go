@@ -459,6 +459,9 @@ func run(args []string) error {
 		if err := rlenvadapter.ValidatePool(pool); err != nil {
 			return fmt.Errorf("building curriculum generator from %s: %w", f.curriculumConfigPath, err)
 		}
+		if err := rlenvadapter.ValidateMixedThreatMobTypes(pool); err != nil {
+			return fmt.Errorf("building curriculum generator from %s: %w", f.curriculumConfigPath, err)
+		}
 		if err := validateBuriedOreSeeding(f, &pool); err != nil {
 			return err
 		}
@@ -3241,6 +3244,7 @@ func connectEnvironmentRange(ctx context.Context, base mcconfig.Settings, start,
 				override.SleepSearchRadius = curriculumPool.SleepSearchRadius
 				override.PortalSearchRadius = curriculumPool.PortalSearchRadius
 				override.LightPortalSearchRadius = curriculumPool.LightPortalSearchRadius
+				rlenvadapter.ApplyMixedEpisode(&override, *curriculumPool, taskRNG)
 				chamberLayout := applyChamberAssignment(&override, task.Name(), limits.realTrialChamberPool, taskRNG, &heldChamberIdx)
 				activeChamberMu.Lock()
 				activeChamberLayout = chamberLayout

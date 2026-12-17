@@ -712,3 +712,105 @@ func TestFactoryKindMatchesDrawnTaskName(t *testing.T) {
 		assert.Equal(t, factory.Kind(), task.Name(), "factory Kind must match Task.Name for weight lookup")
 	}
 }
+
+// docs/plans/31-cross-task-mob-reactivity.md (local to mc-rsi-trainer and
+// untracked) Part 4: ApplyMixedEpisode/ValidateMixedThreatMobTypes.
+
+func TestApplyMixedEpisodeNoopWhenRateZeroOrTypesEmpty(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 0, MixedThreatMobTypes: []string{"minecraft:zombie"}}
+	override := rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}
+	ApplyMixedEpisode(&override, pool, rand.New(rand.NewPCG(1, 2)))
+	assert.Equal(t, rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}, override, "rate 0 must never layer a mob")
+
+	pool = curriculum.Pool{MixedEpisodeRate: 1, MixedThreatMobTypes: nil}
+	override = rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}
+	ApplyMixedEpisode(&override, pool, rand.New(rand.NewPCG(1, 2)))
+	assert.Equal(t, rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}, override, "empty candidate list must never layer a mob")
+}
+
+func TestApplyMixedEpisodeExcludesKindsThatAlreadyClaimCombatOrAvoidFields(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 1, MixedThreatMobTypes: []string{"minecraft:zombie", "minecraft:warden"}}
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	combatOverride := rlenv.TaskOverride{CombatTargetMobType: "minecraft:skeleton"}
+	ApplyMixedEpisode(&combatOverride, pool, rng)
+	assert.Equal(t, "minecraft:skeleton", combatOverride.CombatTargetMobType, "a combat-kind primary's own target must survive untouched")
+	assert.False(t, combatOverride.CombatSecondary, "no secondary layer when the field was already the primary task's own")
+	assert.Empty(t, combatOverride.AvoidTargetMobType)
+
+	avoidOverride := rlenv.TaskOverride{AvoidTargetMobType: "minecraft:ravager"}
+	ApplyMixedEpisode(&avoidOverride, pool, rng)
+	assert.Equal(t, "minecraft:ravager", avoidOverride.AvoidTargetMobType, "an avoid-kind primary's own target must survive untouched")
+	assert.Empty(t, avoidOverride.CombatTargetMobType)
+}
+
+func TestApplyMixedEpisodeFightMobSetsCombatSecondary(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 1, MixedThreatMobTypes: []string{"minecraft:zombie"}}
+	override := rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}
+	ApplyMixedEpisode(&override, pool, rand.New(rand.NewPCG(1, 2)))
+	assert.Equal(t, "minecraft:zombie", override.CombatTargetMobType)
+	assert.True(t, override.CombatSecondary, "Part 2's done-suppression must be requested for a layered Fight mob")
+	assert.Empty(t, override.AvoidTargetMobType)
+	assert.Equal(t, "minecraft:stone", override.MineTargetBlock, "the primary task's own fields must be left alone")
+}
+
+func TestApplyMixedEpisodeFleeMobSetsAvoidTargetWithNoExtraField(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 1, MixedThreatMobTypes: []string{"minecraft:warden"}}
+	override := rlenv.TaskOverride{MineTargetBlock: "minecraft:stone"}
+	ApplyMixedEpisode(&override, pool, rand.New(rand.NewPCG(1, 2)))
+	assert.Equal(t, "minecraft:warden", override.AvoidTargetMobType)
+	assert.Empty(t, override.CombatTargetMobType)
+	assert.False(t, override.CombatSecondary, "Part 3: no suppression-equivalent field exists for Flee")
+}
+
+func TestApplyMixedEpisodeOnlyEverDrawsFromConfiguredTypes(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 1, MixedThreatMobTypes: []string{"minecraft:zombie", "minecraft:warden"}}
+	rng := rand.New(rand.NewPCG(9, 10))
+	seen := map[string]bool{}
+	for range 500 {
+		override := rlenv.TaskOverride{}
+		ApplyMixedEpisode(&override, pool, rng)
+		switch {
+		case override.CombatTargetMobType != "":
+			seen[override.CombatTargetMobType] = true
+		case override.AvoidTargetMobType != "":
+			seen[override.AvoidTargetMobType] = true
+		default:
+			t.Fatalf("rate 1 with a non-empty pool must always layer a mob")
+		}
+	}
+	assert.True(t, seen["minecraft:zombie"])
+	assert.True(t, seen["minecraft:warden"])
+	assert.Len(t, seen, 2, "no type outside MixedThreatMobTypes should ever appear")
+}
+
+func TestApplyMixedEpisodeRateRoughlyMatchesConfiguredProbability(t *testing.T) {
+	pool := curriculum.Pool{MixedEpisodeRate: 0.3, MixedThreatMobTypes: []string{"minecraft:zombie"}}
+	rng := rand.New(rand.NewPCG(11, 12))
+	const samples = 5000
+	layered := 0
+	for range samples {
+		override := rlenv.TaskOverride{}
+		ApplyMixedEpisode(&override, pool, rng)
+		if override.CombatTargetMobType != "" {
+			layered++
+		}
+	}
+	rate := float64(layered) / samples
+	assert.InDelta(t, 0.3, rate, 0.03, "observed layering rate %v should track MixedEpisodeRate=0.3 within a loose tolerance", rate)
+}
+
+func TestValidateMixedThreatMobTypesRejectsNonHostileEntry(t *testing.T) {
+	err := ValidateMixedThreatMobTypes(curriculum.Pool{MixedThreatMobTypes: []string{"minecraft:zombie", "minecraft:cow"}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "minecraft:cow")
+}
+
+func TestValidateMixedThreatMobTypesAcceptsFightAndFleeEntries(t *testing.T) {
+	err := ValidateMixedThreatMobTypes(curriculum.Pool{MixedThreatMobTypes: []string{"minecraft:zombie", "minecraft:warden"}})
+	assert.NoError(t, err)
+}
+
+func TestValidateMixedThreatMobTypesAcceptsEmptyPool(t *testing.T) {
+	assert.NoError(t, ValidateMixedThreatMobTypes(curriculum.Pool{}))
+}

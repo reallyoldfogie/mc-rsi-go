@@ -109,6 +109,14 @@ type curriculumPoolJSON struct {
 	// curriculum.Pool.TaskWeights. Keys are task kind names ("goto",
 	// "combat", "chain_mine", …). Missing keys default to 1.
 	TaskWeights map[string]float64 `json:"task_weights"`
+
+	// MixedEpisodeRate/MixedThreatMobTypes pose docs/plans/
+	// 31-cross-task-mob-reactivity.md (local/untracked) Part 4 — see
+	// curriculum.Pool.MixedEpisodeRate's own doc comment. Cross-cutting
+	// like sleep/portal above, not itself a task kind. 0/empty (the
+	// default) is wired-but-off.
+	MixedEpisodeRate    float64  `json:"mixed_episode_rate"`
+	MixedThreatMobTypes []string `json:"mixed_threat_mob_types"`
 }
 
 // loadCurriculumPool reads path as curriculumPoolJSON and converts it
@@ -195,5 +203,8 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 		TrialOmenSeconds:     cfg.TrialOmenSeconds,
 
 		TaskWeights: cfg.TaskWeights,
+
+		MixedEpisodeRate:    cfg.MixedEpisodeRate,
+		MixedThreatMobTypes: cfg.MixedThreatMobTypes,
 	}, nil
 }

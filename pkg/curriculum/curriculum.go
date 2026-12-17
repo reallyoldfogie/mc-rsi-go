@@ -343,4 +343,25 @@ type Pool struct {
 	// "goto": 1} makes combat four times as likely as goto among those
 	// two when both are available.
 	TaskWeights map[string]float64
+
+	// MixedEpisodeRate/MixedThreatMobTypes pose docs/plans/
+	// 31-cross-task-mob-reactivity.md (local to mc-rsi-trainer and
+	// untracked) Part 4: layering a secondary hostile-mob encounter onto
+	// whatever primary task kind Select already drew, the same
+	// cross-cutting way SleepSearchRadius layers ActionSleep onto any
+	// episode above - not itself a task kind Select chooses among.
+	// MixedEpisodeRate (0.0-1.0) is the per-episode probability of
+	// layering a mob at all; 0 (the default) is wired-but-off, same
+	// posture every other such knob in this project ships with.
+	// MixedThreatMobTypes is the candidate pool the secondary mob type is
+	// drawn from when the roll succeeds - validated at startup (not
+	// here, to keep this package free of the rlenv import that
+	// validation needs) against rlenv.ClassifyMobReaction: every entry
+	// must classify Fight or Flee, never Ignore. A kind whose own
+	// primary override already sets CombatTargetMobType or
+	// AvoidTargetMobType (combat, avoid, trial_spawner_clear[_ominous])
+	// is never eligible for this layer regardless of these fields - the
+	// field is already taken by the primary task.
+	MixedEpisodeRate    float64
+	MixedThreatMobTypes []string
 }
