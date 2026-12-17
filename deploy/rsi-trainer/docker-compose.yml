@@ -36,6 +36,36 @@ services:
       VIEW_DISTANCE: "3"
       SIMULATION_DISTANCE: "3"
       LEVEL_TYPE: "flat"
-      GENERATOR_SETTINGS: '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":59},{"block":"minecraft:dirt","height":3},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}'
+      # Stone band split around an air gap at Y=[-54,-20] instead of one
+      # solid run of stone from Y=-63 to Y=-5 - matches
+      # testing/mcserver.go's GeneratorSettingsDeepStoneBandAncientCity.
+      # A fully solid stone band entombs "/place structure
+      # minecraft:ancient_city" (gap 6, docs/plans/29-ancient-city-
+      # readiness.md): the structure's own pieces (walls, chests, sensors)
+      # place normally, but none of them individually encode the open
+      # volume *between* pieces as air - real generation only gets that
+      # from a terrain-adaptation carve-out that runs before placement,
+      # which forced placement into already-generated terrain skips
+      # entirely. Measured empirically: a fully solid band gave 0.0% air
+      # and 0 shriekers across the structure's whole footprint; a carved
+      # band gives ~80% air and reliable (~5-25) shriekers.
+      #
+      # 2026-12-15: an earlier version of this carve used a 10-block
+      # margin (Y=[-62,-12]). Live manual inspection found that made the
+      # placed city visibly float over an obviously empty void - real
+      # BEARD_BOX terrain adaptation (decompiled Beardifier.java) tapers
+      # off within ~12 blocks of each individual piece's own bounding box,
+      # it doesn't carve one flat slab under the whole structure, so a
+      # uniform citywide margin this large looked nothing like real
+      # generation. Narrowed to a 2-block margin - see
+      # testing/mcserver.go's own doc comment on this same constant for
+      # the full measurement history. Total world height and every other
+      # absolute Y (bedrock at y=-64, surface at y=-1, feet at y=0) are
+      # unchanged - only the stone run is split around the gap, with 9
+      # blocks of stone kept above bedrock and 15 kept below dirt/grass.
+      # Only affects chunks generated from here on - an already-generated
+      # world won't retroactively gain the gap without clearing its chunk
+      # data in that area.
+      GENERATOR_SETTINGS: '{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":9},{"block":"minecraft:air","height":35},{"block":"minecraft:stone","height":15},{"block":"minecraft:dirt","height":3},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}'
     volumes:
       - ./data:/data

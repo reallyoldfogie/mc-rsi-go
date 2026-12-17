@@ -140,6 +140,57 @@ type ServerOption func(*testenv.ServerConfig)
 // this constant does not perform or assume has already happened).
 const GeneratorSettingsDeepStoneBand = `{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":59},{"block":"minecraft:dirt","height":3},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}`
 
+// GeneratorSettingsDeepStoneBandAncientCity is GeneratorSettingsDeepStoneBand
+// with an air gap carved into the middle of its stone band, for
+// "/place structure minecraft:ancient_city" live tests
+// (docs/plans/29-ancient-city-readiness.md gap 6) - see
+// docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md's own
+// findings for why this exists: forcing the structure into
+// GeneratorSettingsDeepStoneBand's solid stone leaves ~100% of its own
+// footprint as un-carved stone (confirmed empirically via a direct region-
+// file block-palette scan: 0.0% air across 2.87M sampled blocks), because
+// vanilla's own terrain-adaptation carve-out (which real, natural
+// generation always runs *before* placing structure pieces) never runs
+// for a structure forced into already-generated terrain, and no
+// individual piece template encodes that connecting volume as air itself.
+//
+// Ancient City's own real vertical extent, measured directly off a
+// GeneratorSettingsDeepStoneBand placement (cmd/ancient-city-block-sampler
+// -report-structure-y-range) rather than assumed from its data-generator
+// JSON's start_height alone, is Y=[-52,-22] - confirmed twice, on two
+// independent placements with different random world seeds, both landing
+// on the exact same [-52,-22] range (the structure's own start_height is
+// an absolute constant, -27 per its own worldgen/structure/ancient_city.json,
+// and flat worlds have no terrain to perturb it with in the first place).
+//
+// An earlier version of this preset used a 10-block margin on each side
+// (Y=[-62,-12]), loosely mirroring real generation's own 12-block
+// terrain-adaptation kernel radius (Beardifier.BEARD_KERNEL_RADIUS).
+// Live manual inspection (2026-12-15) found that margin made the placed
+// city visibly float - a large, obviously empty void beneath its lowest
+// floor, nothing like real generation. Reading decompiled Beardifier.java
+// explains why: real BEARD_BOX terrain adaptation is not a flat rectangular
+// slab carved under the structure's whole footprint - it's a smooth
+// density-function falloff applied per rigid piece, hugging each piece's
+// own bounding box and tapering to zero within ~12 blocks, so most of the
+// terrain between and below pieces is barely touched. A single uniform
+// margin applied across the entire city's bounding box (as this preset
+// necessarily does, since a flat-world generator has no per-piece
+// granularity) is a much cruder approximation, and a 10-block margin makes
+// that crudeness obvious. Narrowed to a 2-block margin (Y=[-54,-20]) -
+// enough slack for minor measurement imprecision at the structure's own
+// exact edges, not enough to look like an unsupported floating city.
+//
+// This carves 35 of GeneratorSettingsDeepStoneBand's 59 stone-layer
+// blocks, with 9 blocks of stone kept above bedrock and 15 kept below the
+// dirt/grass layers so a placed city still has solid ground close above
+// and below its own carved volume. Total height, and therefore every
+// other absolute Y in GeneratorSettingsDeepStoneBand (bedrock at y=-64,
+// surface/feet still at y=-1/y=0), is unchanged - only this one preset's
+// stone band is split around the (now narrower) air gap instead of being
+// one contiguous run.
+const GeneratorSettingsDeepStoneBandAncientCity = `{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:stone","height":9},{"block":"minecraft:air","height":35},{"block":"minecraft:stone","height":15},{"block":"minecraft:dirt","height":3},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}`
+
 // WithExtraEnv merges env into a launched server's container environment
 // (itzg/minecraft-server's own env-var config surface — see
 // https://github.com/itzg/docker-minecraft-server), on top of this
