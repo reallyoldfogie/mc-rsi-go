@@ -373,6 +373,12 @@
   ],
   "trial_spawner_radius": 16,
   "trial_omen_seconds": 120,
+  "_comment_mixed_episode": "docs/plans/31-cross-task-mob-reactivity.md (local, untracked) Part 6: layers a secondary hostile-mob encounter onto whatever primary task kind got drawn (mine/mine_buried/goto/craft/chain_* - never combat/avoid/trial_spawner_clear[_ominous], which already claim this field for their own primary target). mixed_threat_mob_types is populated here (one Fight-classified type, one Flee-classified type, per rlenv.ClassifyMobReaction) so the mechanism is exercised the moment mixed_episode_rate is ever turned above 0, but the rate itself ships at 0 - wired but off, same posture avoid_mob_types' own warden entry had before anyone decided to actually weight it. Turning this on for a real training run is a separate decision from building it.",
+  "mixed_episode_rate": 0,
+  "mixed_threat_mob_types": [
+    "minecraft:zombie",
+    "minecraft:warden"
+  ],
   "task_weights": {
     "goto": 1,
     "mine": 1,
