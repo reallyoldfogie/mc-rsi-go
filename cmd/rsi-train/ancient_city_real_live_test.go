@@ -51,9 +51,27 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
+	// GeneratorSettingsDeepStoneBandAncientCity, not the plain
+	// GeneratorSettingsDeepStoneBand: see
+	// docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md - the
+	// plain preset's fully solid stone band entombs the whole structure
+	// (confirmed empirically, 0.0% air across its footprint), which is why
+	// this test originally failed 3/3 live. The AncientCity variant carves
+	// an air gap at the structure's own measured real extent so its rooms
+	// are actually open.
 	server, err := rsitesting.EnsureServer(ctx, &settings, rsitesting.WithExtraEnv(map[string]string{
 		"LEVEL_TYPE":         "FLAT",
-		"GENERATOR_SETTINGS": rsitesting.GeneratorSettingsDeepStoneBand,
+		"GENERATOR_SETTINGS": rsitesting.GeneratorSettingsDeepStoneBandAncientCity,
+		// Overriding this file's own harness-wide DIFFICULTY=peaceful
+		// default (testing/mcserver.go) - peaceful blocks all hostile
+		// mob spawning outright, which would silently defeat any live
+		// inspection of this test's server for real Warden-spawning
+		// behavior (found live 2026-12-15, docs/bugs/ancient-city-pool-
+		// discovery-fails-despite-retry.md). This test itself doesn't
+		// exercise mob spawning, but a kept-alive instance
+		// (MC_RSI_TRAINER_KEEP_SERVER) is routinely used for exactly
+		// that kind of manual inspection.
+		"DIFFICULTY": "hard",
 	}))
 	if err != nil {
 		t.Fatalf("EnsureServer: %v", err)
@@ -104,7 +122,7 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 	// bot's own client-side read, the proven GetBlockPropertiesAt
 	// mechanism.
 	botSettings := settings
-	botSettings.Connection.Name = "AncientCityVerify"
+	botSettings.Connection.Name = "AncientVerify"
 	a, err := connectAgent(ctx, botSettings, "", t.TempDir())
 	if err != nil {
 		t.Fatalf("connectAgent: %v", err)

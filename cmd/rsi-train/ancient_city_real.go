@@ -150,6 +150,26 @@ func placeAncientCityOnce(ctx context.Context, rconAddress, rconPassword string,
 		return fmt.Errorf("placeAncientCityOnce: forceload box exceeded the 256-chunk limit: %q", forceloadResp)
 	}
 
+	// Set the real minecraft:deep_dark biome before placing, per the
+	// user's own request (2026-12-15) - purely cosmetic (checked directly
+	// against decompiled SculkPatchFeature.java/SculkShriekerBlock.java/
+	// SculkShriekerBlockEntity.java: none of them reference biome at all,
+	// and deep_dark's own worldgen/biome/deep_dark.json has an entirely
+	// empty "monster" spawner list, same as every other category - biome
+	// has zero bearing on whether the sculk feature generates or a
+	// shrieker can summon a Warden), but worth doing anyway for ambient
+	// fidelity (fog, music, particles) for anyone inspecting a placed
+	// city live. Ordering (before vs. after placement) doesn't matter
+	// mechanically either, since /place structure's own biome check is
+	// already bypassed for forced placement (this doc's earlier findings)
+	// - done before, matching what was asked.
+	fillBiomeResp, err := rcon.Exec(ctx, fmt.Sprintf("fillbiome %d %d %d %d %d %d minecraft:deep_dark",
+		cx-m, defaultAncientCityMinY, cz-m, cx+m, defaultAncientCityMaxY, cz+m))
+	if err != nil {
+		return fmt.Errorf("fillbiome deep_dark around ancient city center: %w", err)
+	}
+	log.Printf("placeAncientCityOnce: fillbiome -> %q", fillBiomeResp)
+
 	placeCmd := fmt.Sprintf("place structure minecraft:ancient_city %d %d %d", cx, int(math.Floor(center[1])), cz)
 	deadline := time.Now().Add(5 * time.Minute)
 	var placeResp string

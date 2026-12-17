@@ -8,6 +8,7 @@ exclude (
 )
 
 require (
+	github.com/Tnze/go-mc v1.20.3-0.20240907175330-9a1f5431370e
 	github.com/google/uuid v1.6.0
 	github.com/moby/moby/client v0.2.1
 	github.com/prometheus/client_golang v1.24.0
@@ -21,7 +22,6 @@ require (
 
 require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
-	github.com/Tnze/go-mc v1.20.3-0.20240907175330-9a1f5431370e // indirect
 	github.com/aquasecurity/go-version v0.0.1 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
