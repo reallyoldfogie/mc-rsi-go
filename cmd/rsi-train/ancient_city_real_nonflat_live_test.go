@@ -95,7 +95,7 @@ func TestAncientCityDiscoveryOnRealTerrainLive(t *testing.T) {
 	}
 
 	layouts, err := loadOrDiscoverAncientCityPool(ctx, settings.RCON.Address, settings.RCON.Password, version, centers,
-		cacheFile, defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCityMinY, defaultAncientCityMaxY)
+		cacheFile, defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCitySearchYStep, defaultAncientCityMinY, defaultAncientCityMaxY)
 	if err != nil {
 		t.Fatalf("loadOrDiscoverAncientCityPool on real (non-flat) terrain: %v", err)
 	}

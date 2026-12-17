@@ -110,6 +110,35 @@ const (
 	defaultAncientCityMaxY         = 16
 )
 
+// defaultAncientCitySearchYStep is discoverAncientCity's coarse pass's Y
+// increment, kept separate from (and much finer than) its X/Z step
+// (defaultAncientCitySearchStep). Root-caused live 2026-12-17
+// (docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md): a
+// coarse pass that steps by the same amount on all three axes only
+// catches a given single-block landmark (a sculk_shrieker/sensor/chest,
+// each exactly one block) if its position happens to land exactly on
+// the grid on EVERY axis at once - probability 1/step^3 per landmark,
+// independent of how many real landmarks actually exist nearby. A live
+// run with 27 real landmarks well inside the search radius still caught
+// only 1 of them at step=4 (1/64 per-landmark odds), consistent with
+// this model (expected hits ~27/64=0.42) rather than a placement or
+// margin problem. Y-stepping by 1 instead removes that axis from the
+// product entirely - every landmark's Y is then always sampled exactly,
+// leaving only the X/Z 1/step^2 term - at a cost that is only linear in
+// the Y range (not cubic the way shrinking the X/Z step would be): going
+// from step 4 to 1 on this axis alone takes the coarse pass from
+// 71*71*21=105,891 cells to 71*71*81=408,681 (radius 140, Y range
+// -64..16) - about 3.9x more RCON round trips, confirmed live to still
+// finish in roughly two minutes given this host's own measured RCON
+// throughput (~175k round trips in ~50s), comfortably inside this
+// function's callers' existing multi-minute timeouts. Finer-stepping X
+// or Z instead would cost quadratically more for the same per-axis
+// payoff (step 4->2 is already 4x on just those two axes combined,
+// before Y even improves) - Y is the cheap axis to make exact here only
+// because it's the one dimension discoverAncientCity's own loop doesn't
+// square.
+const defaultAncientCitySearchYStep = 1
+
 // ancientCityResetOrigin returns the walkable tile ResetOrigin should
 // point at for layout: one block above the discovered sculk_shrieker's
 // own block coordinate. mc-data-gen's own registry data for
@@ -270,8 +299,10 @@ const (
 // spawner AND a vault) - see that function's own doc comment for why the
 // two-pass shape exists at all (a direct coarse hit on the real target is
 // unreliable at any reasonable grid step; a landmark-triggered fine pass
-// is what actually finds it in practice).
-func discoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, center [3]float64, radius, step, minY, maxY int) (*ancientCityLayout, error) {
+// is what actually finds it in practice). yStep is deliberately a
+// separate, much finer parameter than step (the X/Z grid spacing) - see
+// defaultAncientCitySearchYStep's own doc comment for why.
+func discoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, center [3]float64, radius, step, yStep, minY, maxY int) (*ancientCityLayout, error) {
 	cx, cz := int(math.Floor(center[0])), int(math.Floor(center[2]))
 	var checked int
 	var state ancientCityDiscoveryState
@@ -286,7 +317,7 @@ func discoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, center [3
 		return false
 	}
 
-	for y := minY; y <= maxY && !state.complete(); y += step {
+	for y := minY; y <= maxY && !state.complete(); y += yStep {
 		for x := cx - radius; x <= cx+radius && !state.complete(); x += step {
 			for z := cz - radius; z <= cz+radius && !state.complete(); z += step {
 				if ctx.Err() != nil {
@@ -315,7 +346,7 @@ func discoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, center [3
 		}
 	}
 	if !state.complete() {
-		return nil, fmt.Errorf("discoverAncientCity: did not find a minecraft:sculk_shrieker in %d cells (coarse+fine) around (%d,?,%d) (radius %d, step %d, y %d..%d, %d landmark(s) fine-scanned) - see this function's own doc comment", checked, cx, cz, radius, step, minY, maxY, len(visited))
+		return nil, fmt.Errorf("discoverAncientCity: did not find a minecraft:sculk_shrieker in %d cells (coarse+fine) around (%d,?,%d) (radius %d, step %d, y-step %d, y %d..%d, %d landmark(s) fine-scanned) - see this function's own doc comment", checked, cx, cz, radius, step, yStep, minY, maxY, len(visited))
 	}
 	layout := &ancientCityLayout{AnchorPos: *state.anchor, Center: center}
 	layout.Waterlogged = discoverAncientCityWaterlogged(ctx, rcon, int(layout.AnchorPos[0]), int(layout.AnchorPos[1]), int(layout.AnchorPos[2]))
@@ -404,7 +435,7 @@ const (
 // placeAndDiscoverAncientCity mirrors placeAndDiscoverRealTrialChamber's
 // own retry-with-X-nudge shape exactly - see that function's own doc
 // comment.
-func placeAndDiscoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, rconAddress, rconPassword string, version testenv.MinecraftVersion, center [3]float64, searchRadius, searchStep, minY, maxY int) (*ancientCityLayout, error) {
+func placeAndDiscoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, rconAddress, rconPassword string, version testenv.MinecraftVersion, center [3]float64, searchRadius, searchStep, searchYStep, minY, maxY int) (*ancientCityLayout, error) {
 	var lastErr error
 	for attempt := 0; attempt < ancientCityDiscoveryRetries; attempt++ {
 		attemptCenter := center
@@ -414,7 +445,7 @@ func placeAndDiscoverAncientCity(ctx context.Context, rcon testenv.RCONHelper, r
 			log.Printf("placeAndDiscoverAncientCity: attempt %d/%d placing at %v failed: %v", attempt+1, ancientCityDiscoveryRetries, attemptCenter, err)
 			continue
 		}
-		layout, err := discoverAncientCity(ctx, rcon, attemptCenter, searchRadius, searchStep, minY, maxY)
+		layout, err := discoverAncientCity(ctx, rcon, attemptCenter, searchRadius, searchStep, searchYStep, minY, maxY)
 		if err != nil {
 			lastErr = err
 			log.Printf("placeAndDiscoverAncientCity: attempt %d/%d discovering at %v failed: %v", attempt+1, ancientCityDiscoveryRetries, attemptCenter, err)

@@ -77,7 +77,7 @@ func TestDiscoverAncientCity_FindsAnchorAmongScannedCells(t *testing.T) {
 	}}
 	rcon := testenv.NewRCONHelper(fake, testenv.MinecraftVersion("1.21.11"))
 
-	layout, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 16, 8, -24, -24)
+	layout, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 16, 8, 1, -24, -24)
 	if err != nil {
 		t.Fatalf("discoverAncientCity: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestDiscoverAncientCity_FinePassFindsAnchorMissedByCoarseGrid(t *testing.T)
 	}}
 	rcon := testenv.NewRCONHelper(fake, testenv.MinecraftVersion("1.21.11"))
 
-	layout, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 16, 8, -24, -24)
+	layout, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 16, 8, 1, -24, -24)
 	if err != nil {
 		t.Fatalf("discoverAncientCity: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestDiscoverAncientCity_NoneFoundReturnsError(t *testing.T) {
 	fake := &scriptedRCON{responses: map[string]string{}}
 	rcon := testenv.NewRCONHelper(fake, testenv.MinecraftVersion("1.21.11"))
 
-	_, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 8, 8, -8, -8)
+	_, err := discoverAncientCity(context.Background(), rcon, [3]float64{0, 0, 0}, 8, 8, 1, -8, -8)
 	if err == nil {
 		t.Fatalf("expected an error when no cell scripts a sculk_shrieker response")
 	}

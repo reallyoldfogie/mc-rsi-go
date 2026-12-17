@@ -51,15 +51,7 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	// GeneratorSettingsDeepStoneBandAncientCity, not the plain
-	// GeneratorSettingsDeepStoneBand: see
-	// docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md - the
-	// plain preset's fully solid stone band entombs the whole structure
-	// (confirmed empirically, 0.0% air across its footprint), which is why
-	// this test originally failed 3/3 live. The AncientCity variant carves
-	// an air gap at the structure's own measured real extent so its rooms
-	// are actually open.
-	server, err := rsitesting.EnsureServer(ctx, &settings, rsitesting.WithExtraEnv(map[string]string{
+	opts := []rsitesting.ServerOption{rsitesting.WithExtraEnv(map[string]string{
 		"LEVEL_TYPE":         "FLAT",
 		"GENERATOR_SETTINGS": rsitesting.GeneratorSettingsDeepStoneBandAncientCity,
 		// Overriding this file's own harness-wide DIFFICULTY=peaceful
@@ -72,7 +64,31 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 		// (MC_RSI_TRAINER_KEEP_SERVER) is routinely used for exactly
 		// that kind of manual inspection.
 		"DIFFICULTY": "hard",
-	}))
+	})}
+	// ANCIENT_CITY_PLACE_DISCOVER_RESET_DATA_DIR bind-mounts /data to a
+	// host directory instead of this test's usual anonymous, torn-down-
+	// with-the-container volume - unset by default (this test runs
+	// routinely, not just for manual diagnostics), but set it to an
+	// absolute, empty host directory to leave the world on disk for
+	// post-mortem inspection (e.g. with cmd/ancient-city-block-sampler or
+	// cmd/ancient-city-region-census) if this test's own discovery ever
+	// reproduces the zero-landmarks failure documented in
+	// docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md's "run
+	// E" - which this test's own t.Cleanup would otherwise tear down
+	// before anyone could look.
+	if dataDir := os.Getenv("ANCIENT_CITY_PLACE_DISCOVER_RESET_DATA_DIR"); dataDir != "" {
+		opts = append(opts, rsitesting.WithDataDir(dataDir))
+	}
+
+	// GeneratorSettingsDeepStoneBandAncientCity, not the plain
+	// GeneratorSettingsDeepStoneBand: see
+	// docs/bugs/ancient-city-pool-discovery-fails-despite-retry.md - the
+	// plain preset's fully solid stone band entombs the whole structure
+	// (confirmed empirically, 0.0% air across its footprint), which is why
+	// this test originally failed 3/3 live. The AncientCity variant carves
+	// an air gap at the structure's own measured real extent so its rooms
+	// are actually open.
+	server, err := rsitesting.EnsureServer(ctx, &settings, opts...)
 	if err != nil {
 		t.Fatalf("EnsureServer: %v", err)
 	}
@@ -83,7 +99,7 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 	cacheFile := filepath.Join(t.TempDir(), "ancient-city-layouts.json")
 
 	layouts, err := loadOrDiscoverAncientCityPool(ctx, settings.RCON.Address, settings.RCON.Password, version, centers, cacheFile,
-		defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCityMinY, defaultAncientCityMaxY)
+		defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCitySearchYStep, defaultAncientCityMinY, defaultAncientCityMaxY)
 	if err != nil {
 		t.Fatalf("loadOrDiscoverAncientCityPool (first call, should place+discover): %v", err)
 	}
@@ -98,7 +114,7 @@ func TestAncientCityPlaceDiscoverResetLive(t *testing.T) {
 	}
 
 	layouts2, err := loadOrDiscoverAncientCityPool(ctx, settings.RCON.Address, settings.RCON.Password, version, centers, cacheFile,
-		defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCityMinY, defaultAncientCityMaxY)
+		defaultAncientCitySearchRadius, defaultAncientCitySearchStep, defaultAncientCitySearchYStep, defaultAncientCityMinY, defaultAncientCityMaxY)
 	if err != nil {
 		t.Fatalf("loadOrDiscoverAncientCityPool (second call, should hit the cache): %v", err)
 	}

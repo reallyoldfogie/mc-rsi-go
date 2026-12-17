@@ -32,7 +32,7 @@ func ancientCityPoolCenters(base [3]float64, size, spacing int) [][3]float64 {
 // (ancientCityLayout instead of realTrialChamberLayout) - places/
 // discovers (or reuses a verified cache entry for) every center in
 // centers, returning one layout per center in the same order.
-func loadOrDiscoverAncientCityPool(ctx context.Context, rconAddress, rconPassword string, version testenv.MinecraftVersion, centers [][3]float64, cacheFile string, searchRadius, searchStep, minY, maxY int) ([]*ancientCityLayout, error) {
+func loadOrDiscoverAncientCityPool(ctx context.Context, rconAddress, rconPassword string, version testenv.MinecraftVersion, centers [][3]float64, cacheFile string, searchRadius, searchStep, searchYStep, minY, maxY int) ([]*ancientCityLayout, error) {
 	var cached []*ancientCityLayout
 	if cacheFile != "" {
 		if data, err := os.ReadFile(cacheFile); err == nil {
@@ -56,7 +56,7 @@ func loadOrDiscoverAncientCityPool(ctx context.Context, rconAddress, rconPasswor
 			layouts[i] = cachedLayout
 			continue
 		}
-		layout, err := placeAndDiscoverAncientCity(ctx, rcon, rconAddress, rconPassword, version, center, searchRadius, searchStep, minY, maxY)
+		layout, err := placeAndDiscoverAncientCity(ctx, rcon, rconAddress, rconPassword, version, center, searchRadius, searchStep, searchYStep, minY, maxY)
 		if err != nil {
 			return nil, fmt.Errorf("chamber %d/%d: %w", i+1, len(centers), err)
 		}

@@ -131,6 +131,7 @@ type templateSeedConfig struct {
 	ancientCityCacheFile    string
 	ancientCitySearchRadius int
 	ancientCitySearchStep   int
+	ancientCitySearchYStep  int
 	ancientCityMinY         int
 	ancientCityMaxY         int
 }
@@ -170,6 +171,7 @@ func (f flags) templateSeedConfig(curriculumPool *curriculum.Pool) templateSeedC
 		cfg.ancientCityCacheFile = f.ancientCityCacheFile
 		cfg.ancientCitySearchRadius = f.ancientCitySearchRadius
 		cfg.ancientCitySearchStep = f.ancientCitySearchStep
+		cfg.ancientCitySearchYStep = f.ancientCitySearchYStep
 		cfg.ancientCityMinY = f.ancientCityMinY
 		cfg.ancientCityMaxY = f.ancientCityMaxY
 	}

@@ -125,6 +125,7 @@ type flags struct {
 	ancientCityCacheFile                  string
 	ancientCitySearchRadius               int
 	ancientCitySearchStep                 int
+	ancientCitySearchYStep                int
 	ancientCityMinY                       int
 	ancientCityMaxY                       int
 	memoryResetClearRadius                int
@@ -208,7 +209,8 @@ func parseFlags(args []string) (flags, error) {
 	fs.IntVar(&f.ancientCityPoolSpacing, "ancient-city-pool-spacing", defaultAncientCityPoolSpacing, "blocks between consecutive ancient city pool chambers' own placement centers along Z - must exceed 2x ancientCityMaxDistanceFromCenter (232) so no two generated chambers' own jigsaw pieces can ever overlap; the default adds a comfortable margin past that minimum, mirroring -trial-chamber-real-pool-spacing")
 	fs.StringVar(&f.ancientCityCacheFile, "ancient-city-cache-file", "", "path to cache -ancient-city-pool-*'s discovered sculk_shrieker anchor positions for the whole pool as one JSON array, mirroring -trial-chamber-real-cache-file exactly. Empty (the default) rediscovers from scratch every startup.")
 	fs.IntVar(&f.ancientCitySearchRadius, "ancient-city-search-radius", defaultAncientCitySearchRadius, "half-width/depth in blocks of the grid discoverAncientCity scans around each pool chamber's own center looking for its real sculk_shrieker \"/place structure\" generated - sized past data/minecraft/worldgen/structure/ancient_city.json's own max_distance_from_center (116, extracted from the server jar) by default, mirroring -trial-chamber-real-search-radius")
-	fs.IntVar(&f.ancientCitySearchStep, "ancient-city-search-step", defaultAncientCitySearchStep, "grid spacing in blocks for discoverAncientCity's scan; mirrors -trial-chamber-real-search-step's own tradeoff (reliability vs. (2*radius/step+1)^3 RCON round trips per chamber, a one-time cacheable cost)")
+	fs.IntVar(&f.ancientCitySearchStep, "ancient-city-search-step", defaultAncientCitySearchStep, "X/Z grid spacing in blocks for discoverAncientCity's coarse scan; mirrors -trial-chamber-real-search-step's own tradeoff (reliability vs. roughly (2*radius/step+1)^2 * y-layers RCON round trips per chamber, a one-time cacheable cost)")
+	fs.IntVar(&f.ancientCitySearchYStep, "ancient-city-search-y-step", defaultAncientCitySearchYStep, "Y grid spacing in blocks for discoverAncientCity's coarse scan, deliberately separate from (and much finer than) -ancient-city-search-step's X/Z spacing - see defaultAncientCitySearchYStep's own doc comment: a single-block landmark is only caught if its position lands on the grid on all three axes at once, so this axis being coarse too multiplies in a 1/step factor that costs nothing to remove (this axis is only linear in the scan's total cost, unlike X/Z which are each quadratic)")
 	fs.IntVar(&f.ancientCityMinY, "ancient-city-min-y", defaultAncientCityMinY, "lowest Y discoverAncientCity's scan checks - data/minecraft/worldgen/structure/ancient_city.json's own start_height is a single fixed absolute -27, widened a lot by default for margin since jigsaw expansion from that start piece can reach well above or below it, mirroring -trial-chamber-real-min-y's own already-live-proven range")
 	fs.IntVar(&f.ancientCityMaxY, "ancient-city-max-y", defaultAncientCityMaxY, "highest Y discoverAncientCity's scan checks - see -ancient-city-min-y")
 	fs.IntVar(&f.memoryResetClearRadius, "memory-reset-clear-radius", 0, "makes each Reset invalidate every world-memory sighting within this many blocks of the episode's working-area center (rlenv.Config.MemoryResetClearRadius) - for a -clone-area-jitter deployment, where the persistent world-memory store (never reset per episode) otherwise keeps sightings describing ore from a previous episode's completely different cloned window. 0 (the default) disables it. Found necessary live, 2026-11-24: widening -clone-area-radius/-seed-template-ore-count made cross-episode memory staleness suddenly matter (docs/thoughts/ - mine_buried success collapsed 92.8%->2.0%, agents observed standing still spamming 'I don't remember seeing...'), where it previously hadn't under the narrower reshuffle.")
@@ -364,6 +366,9 @@ func parseFlags(args []string) (flags, error) {
 		}
 		if f.ancientCitySearchStep <= 0 {
 			return flags{}, fmt.Errorf("rsi-train: -ancient-city-search-step must be > 0, got %d", f.ancientCitySearchStep)
+		}
+		if f.ancientCitySearchYStep <= 0 {
+			return flags{}, fmt.Errorf("rsi-train: -ancient-city-search-y-step must be > 0, got %d", f.ancientCitySearchYStep)
 		}
 		if f.ancientCityMinY > f.ancientCityMaxY {
 			return flags{}, fmt.Errorf("rsi-train: -ancient-city-min-y (%d) must be <= -ancient-city-max-y (%d)", f.ancientCityMinY, f.ancientCityMaxY)
@@ -3003,7 +3008,7 @@ func connectEnvironments(ctx context.Context, base mcconfig.Settings, n int, aut
 	// mob type ("avoid" + Warden) rather than by task kind the way the
 	// trial chamber pool is.
 	if len(seedConfig.ancientCityCenters) > 0 {
-		layouts, err := loadOrDiscoverAncientCityPool(ctx, base.RCON.Address, base.RCON.Password, version, seedConfig.ancientCityCenters, seedConfig.ancientCityCacheFile, seedConfig.ancientCitySearchRadius, seedConfig.ancientCitySearchStep, seedConfig.ancientCityMinY, seedConfig.ancientCityMaxY)
+		layouts, err := loadOrDiscoverAncientCityPool(ctx, base.RCON.Address, base.RCON.Password, version, seedConfig.ancientCityCenters, seedConfig.ancientCityCacheFile, seedConfig.ancientCitySearchRadius, seedConfig.ancientCitySearchStep, seedConfig.ancientCitySearchYStep, seedConfig.ancientCityMinY, seedConfig.ancientCityMaxY)
 		if err != nil {
 			return nil, [3]float64{}, fmt.Errorf("placing/discovering ancient city pool: %w", err)
 		}
