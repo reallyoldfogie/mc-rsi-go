@@ -258,6 +258,7 @@
   "_comment_use_mine_target_memory": "Documented explicitly, 2026-12-14, so this option is discoverable - false is rlenv's own default (zero behavior change) and is correct here: this file's own mc-agent-config.json (./mc-agent-config.json, shared with the competition harness) doesn't configure a world_memory backend, so there would be nothing for the memory-fallback path to read from if this were turned on.",
   "use_mine_target_memory": false,
   "mine_buried_explore_depth": 3,
+  "_comment_task_weights_exhaustive": "2026-12-18: every one of pkg/curriculum/rlenvadapter/adapter.go's allFactories Kinds is now listed explicitly, not just the ones this file originally cared about - an absent key defaults to weight 1 (kindWeight's own doc comment), not 0, so the 15 kinds below (equip through trial_spawner_clear_ominous) were all silently enabled at weight 1 before this fix, none of them intended by this file. Same fix already applied to runs/multi-step-2026-10-31-recurrent-cold-256x3/curriculum.json's own task_weights (see that file's _comment_task_weights_exhaustive) - none of these 15 has backing config fields in this file either, so Available() already excludes them, but the explicit 0 is belt-and-suspenders: it means adding any of those fields later for some other reason can never silently re-enable the kind the way chain_gather/chain_table/chain_place/chain_use once did here (same incident documented in the run file above).",
   "task_weights": {
     "goto": 1,
     "mine": 1,
@@ -269,6 +270,21 @@
     "chain_table": 0.5,
     "chain_place": 0.5,
     "chain_use": 0.5,
-    "chain_mine": 0
+    "chain_mine": 0,
+    "equip": 0,
+    "pickup": 0,
+    "pickup_any": 0,
+    "place": 0,
+    "fly": 0,
+    "ride": 0,
+    "combat": 0,
+    "avoid": 0,
+    "creeper_gunpowder": 0,
+    "spear_charge": 0,
+    "mace_smash": 0,
+    "follow": 0,
+    "unlock_vault": 0,
+    "trial_spawner_clear": 0,
+    "trial_spawner_clear_ominous": 0
   }
 }

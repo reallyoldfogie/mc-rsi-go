@@ -632,6 +632,63 @@ func TestValidatePoolRejectsAllZeroTaskWeights(t *testing.T) {
 	assert.ErrorIs(t, ValidatePool(pool), errNoPositiveWeight)
 }
 
+func TestAllKindsMatchesAllFactoriesOrder(t *testing.T) {
+	kinds := AllKinds()
+	require.Len(t, kinds, len(allFactories))
+	for i, factory := range allFactories {
+		assert.Equal(t, factory.Kind(), kinds[i])
+	}
+}
+
+func TestNormalizeTaskWeightsFillsMissingKindsWithZero(t *testing.T) {
+	pool := curriculum.Pool{
+		TargetOffsets: [][3]float64{{1, 0, 0}},
+		TaskWeights:   map[string]float64{"goto": 1, "mine": 0.5},
+	}
+	normalized := NormalizeTaskWeights(pool)
+	for _, kind := range AllKinds() {
+		weight, ok := normalized.TaskWeights[kind]
+		require.True(t, ok, "kind %q must have an explicit entry after normalizing", kind)
+		switch kind {
+		case "goto":
+			assert.Equal(t, 1.0, weight)
+		case "mine":
+			assert.Equal(t, 0.5, weight)
+		default:
+			assert.Equal(t, 0.0, weight, "kind %q not present in the original map must default to 0, not kindWeight's usual 1", kind)
+		}
+	}
+}
+
+func TestNormalizeTaskWeightsOnNilMapDisablesEverything(t *testing.T) {
+	// A config that never mentions task_weights at all must normalize to
+	// "every kind explicitly 0", not kindWeight's ordinary uniform-1
+	// default - that's what lets ValidatePool's all-zero check catch a
+	// config that forgot task_weights entirely, per
+	// docs/plans/36-incremental-curriculum-vs-generalist-training.md
+	// (local to mc-rsi-trainer, untracked) and the 2026-12-18 conversation
+	// that prompted this function.
+	pool := fullPool()
+	require.Nil(t, pool.TaskWeights)
+	normalized := NormalizeTaskWeights(pool)
+	require.Len(t, normalized.TaskWeights, len(AllKinds()))
+	for _, kind := range AllKinds() {
+		assert.Equal(t, 0.0, normalized.TaskWeights[kind])
+	}
+	assert.ErrorIs(t, ValidatePool(normalized), errNoPositiveWeight)
+}
+
+func TestNormalizeTaskWeightsPreservesExplicitZero(t *testing.T) {
+	// An operator who wrote "chain_mine": 0 on purpose must still see an
+	// explicit 0 afterward, not have it reinterpreted as "missing."
+	pool := curriculum.Pool{
+		TargetOffsets: [][3]float64{{1, 0, 0}},
+		TaskWeights:   map[string]float64{"goto": 1, "chain_mine": 0},
+	}
+	normalized := NormalizeTaskWeights(pool)
+	assert.Equal(t, 0.0, normalized.TaskWeights["chain_mine"])
+}
+
 func TestSelectExcludesZeroWeightKinds(t *testing.T) {
 	pool := curriculum.Pool{
 		TargetOffsets:    [][3]float64{{1, 0, 0}},

@@ -269,7 +269,23 @@
     "chain_table": 0.5,
     "chain_place": 0.5,
     "chain_use": 0.5,
-    "chain_mine": 3
+    "chain_mine": 3,
+    "equip": 0,
+    "pickup": 0,
+    "pickup_any": 0,
+    "place": 0,
+    "fly": 0,
+    "ride": 0,
+    "combat": 0,
+    "avoid": 0,
+    "creeper_gunpowder": 0,
+    "spear_charge": 0,
+    "mace_smash": 0,
+    "follow": 0,
+    "unlock_vault": 0,
+    "trial_spawner_clear": 0,
+    "trial_spawner_clear_ominous": 0
   },
+  "_comment_task_weights_exhaustive": "2026-12-18: every allFactories Kind (pkg/curriculum/rlenvadapter/adapter.go) is now listed explicitly above, not just the ones this file originally cared about - an absent key defaults to weight 1, not 0, so the 15 kinds just added (equip through trial_spawner_clear_ominous) were all silently enabled at weight 1 before this fix. Same fix applied to configs/curriculum.json and runs/multi-step-2026-10-31-recurrent-cold-256x3/curriculum.json - see either's own matching comment for the original chain_gather/chain_table/chain_place/chain_use incident this pattern guards against.",
   "_comment": "Post-acquisition mix with chain_mine enabled (docs/plans/21 Phase 5). Prefer wooden_pickaxe among chain goals for coal."
 }

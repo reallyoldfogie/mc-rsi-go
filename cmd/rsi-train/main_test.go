@@ -16,6 +16,7 @@ import (
 	"github.com/reallyoldfogie/mc-agent/rlenv"
 	mctesting "github.com/reallyoldfogie/mc-agent/testing"
 	"github.com/reallyoldfogie/mc-client-test-go/testenv"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum/rlenvadapter"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/leapfrog"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/lineage"
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/nethealth"
@@ -764,6 +765,46 @@ func TestLoadCurriculumPoolReadsTheFarFields(t *testing.T) {
 	assert.Equal(t, [][3]float64{{24, 0, 0}}, pool.CraftFarTargetOffsets)
 	assert.Equal(t, []string{"minecraft:chest", "minecraft:bowl"}, pool.CraftFarItems)
 	assert.Equal(t, 8, pool.CraftFarSearchRadius)
+}
+
+func TestLoadCurriculumPoolBackfillsMissingTaskWeightsToZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "curriculum.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"target_offsets": [[5,0,0]],
+		"mine_target_blocks": ["minecraft:stone"],
+		"task_weights": {"goto": 1, "mine": 2}
+	}`), 0o600))
+
+	pool, err := loadCurriculumPool(path)
+	require.NoError(t, err)
+	require.Len(t, pool.TaskWeights, len(rlenvadapter.AllKinds()))
+	for _, kind := range rlenvadapter.AllKinds() {
+		weight, ok := pool.TaskWeights[kind]
+		require.True(t, ok, "kind %q must be present after loadCurriculumPool backfills it", kind)
+		switch kind {
+		case "goto":
+			assert.Equal(t, 1.0, weight)
+		case "mine":
+			assert.Equal(t, 2.0, weight)
+		default:
+			assert.Equal(t, 0.0, weight, "kind %q wasn't in the file's task_weights, must default to 0", kind)
+		}
+	}
+}
+
+func TestLoadCurriculumPoolWithNoTaskWeightsSectionFailsValidation(t *testing.T) {
+	// A config that never mentions task_weights at all must now be
+	// rejected by ValidatePool rather than silently drawing uniformly
+	// across every kind - see rlenvadapter.NormalizeTaskWeights's own doc
+	// comment for why.
+	path := filepath.Join(t.TempDir(), "curriculum.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{
+		"target_offsets": [[5,0,0]]
+	}`), 0o600))
+
+	pool, err := loadCurriculumPool(path)
+	require.NoError(t, err)
+	assert.Error(t, rlenvadapter.ValidatePool(pool))
 }
 
 func TestEffectiveTimePenaltyFallsBackToRlenvsDefault(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum"
+	"github.com/reallyoldfogie/mc-rsi-trainer/pkg/curriculum/rlenvadapter"
 )
 
 // curriculumPoolJSON is -curriculum-config's on-disk shape: a plain,
@@ -120,7 +121,15 @@ type curriculumPoolJSON struct {
 }
 
 // loadCurriculumPool reads path as curriculumPoolJSON and converts it
-// into a curriculum.Pool.
+// into a curriculum.Pool. Every task_weights key AllKinds knows about
+// but this file's own task_weights object didn't mention is backfilled
+// to 0 (disabled) via rlenvadapter.NormalizeTaskWeights before
+// returning - see that function's own doc comment for why "not
+// mentioned" must mean "off," not kindWeight's ordinary "on" default,
+// specifically at this file-loading boundary. This is what makes
+// ValidatePool's existing all-zero check actually fire for a config
+// that omits task_weights entirely, instead of that omission reading as
+// "uniform draw across everything."
 func loadCurriculumPool(path string) (curriculum.Pool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -130,7 +139,7 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return curriculum.Pool{}, fmt.Errorf("parsing curriculum config %s: %w", path, err)
 	}
-	return curriculum.Pool{
+	pool := curriculum.Pool{
 		TargetOffsets:    cfg.TargetOffsets,
 		MineTargetBlocks: cfg.MineTargetBlocks,
 		MineSearchRadius: cfg.MineSearchRadius,
@@ -206,5 +215,6 @@ func loadCurriculumPool(path string) (curriculum.Pool, error) {
 
 		MixedEpisodeRate:    cfg.MixedEpisodeRate,
 		MixedThreatMobTypes: cfg.MixedThreatMobTypes,
-	}, nil
+	}
+	return rlenvadapter.NormalizeTaskWeights(pool), nil
 }

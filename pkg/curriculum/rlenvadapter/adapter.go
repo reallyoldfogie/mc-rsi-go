@@ -911,6 +911,64 @@ func kindWeight(pool curriculum.Pool, kind string) float64 {
 	return weight
 }
 
+// AllKinds returns every task kind Select can draw from, in allFactories'
+// own fixed registration order — the authoritative list for anything
+// that needs to enumerate every kind TaskWeights could be keyed by (a
+// config loader backfilling missing entries, a CLI flag's usage text, a
+// test). Adding a new factory to allFactories is the only place that
+// needs to change for this to pick it up too.
+func AllKinds() []string {
+	kinds := make([]string, len(allFactories))
+	for i, factory := range allFactories {
+		kinds[i] = factory.Kind()
+	}
+	return kinds
+}
+
+// NormalizeTaskWeights returns a copy of pool whose TaskWeights has an
+// explicit entry for every kind AllKinds returns, inserting 0 (disabled)
+// for any kind the input didn't already set. Existing entries (including
+// explicit 0s and fractional weights) are left untouched.
+//
+// This exists because kindWeight's own documented default (1, "enabled")
+// is the wrong direction to apply silently to an operator-supplied
+// config file: every kind a config's author never wrote down about ends
+// up drawn from anyway, at full weight, the moment its own parameter
+// pool happens to be non-empty for some unrelated reason. That is not
+// hypothetical — it is the exact, repeated failure mode in this
+// project's own history: chain_gather/chain_table/chain_place/chain_use
+// all silently turned on at weight 1 the moment chain_target_offsets was
+// added for chain_mine (2026-11-14), and configs/curriculum-mine-buried-
+// sample.json/-sparse.json were both documented "mine_buried only" but
+// never actually behaved that way until fixed (2026-12-18) — in both
+// cases because an absent key meant "on," not "off." Calling this once,
+// right after loading a config file from disk and before ValidatePool,
+// makes "I didn't mention this kind" and "I disabled this kind" the same
+// thing going forward, and makes ValidatePool's existing all-zero check
+// (errNoPositiveWeight) actually fire for a config that names no
+// task_weights at all, instead of that omission silently reading as
+// "uniform draw across everything."
+//
+// Deliberately not folded into kindWeight itself: kindWeight's default-
+// to-1 behavior is still correct and still relied on elsewhere (a bare
+// curriculum.Pool{} built directly in Go code — tests, or any future
+// non-file-sourced caller — keeps meaning "uniform among whatever has
+// candidates," same as before). This only changes what a *loaded config
+// file* is interpreted to mean.
+func NormalizeTaskWeights(pool curriculum.Pool) curriculum.Pool {
+	weights := make(map[string]float64, len(allFactories))
+	for k, v := range pool.TaskWeights {
+		weights[k] = v
+	}
+	for _, kind := range AllKinds() {
+		if _, ok := weights[kind]; !ok {
+			weights[kind] = 0
+		}
+	}
+	pool.TaskWeights = weights
+	return pool
+}
+
 // availableFactories returns every factory whose parameter pool is
 // non-empty and whose TaskWeights entry is > 0, in allFactories order.
 // A kind with weight <= 0 is skipped even when Available — soft disable
