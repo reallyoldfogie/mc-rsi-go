@@ -90,6 +90,8 @@ github.com/reallyoldfogie/mc-agent v0.0.150 h1:2+mQ0/TG29ICYPCpCXbsAYX/ACGYDs4DX
 github.com/reallyoldfogie/mc-agent v0.0.150/go.mod h1:2fYYwo5Fxijv8SffW5TDtCOKiNcrrga5O18pTPPL7aQ=
 github.com/reallyoldfogie/mc-agent v0.0.151 h1:i9Hl1myvCV+bCOH6+pU7aTwA7cmJuV8eIVWvpL/l2Nc=
 github.com/reallyoldfogie/mc-agent v0.0.151/go.mod h1:2fYYwo5Fxijv8SffW5TDtCOKiNcrrga5O18pTPPL7aQ=
+github.com/reallyoldfogie/mc-agent v0.0.152 h1:FSGalIMvGJb0qtY3/3rjm0PGcs8kHwI87YlgDMdyVdI=
+github.com/reallyoldfogie/mc-agent v0.0.152/go.mod h1:2fYYwo5Fxijv8SffW5TDtCOKiNcrrga5O18pTPPL7aQ=
 github.com/reallyoldfogie/mc-bot-go v0.2.11 h1:LUU6CIUefu6RMCMHP0ENKOYHG0DwGPYeKJfghVh603Q=
 github.com/reallyoldfogie/mc-bot-go v0.2.11/go.mod h1:a1PEyOa8tw4vgLPQHSKKYUkQmyxNV5Btdt9e+UVuDgA=
 github.com/reallyoldfogie/mc-client-test-go v0.3.0 h1:e2TeEAxjQRZyGTD8sFEX2SxDhXeqi4r7Sihb0VTqGbY=
